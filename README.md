@@ -194,3 +194,46 @@ alone are detected on the next full audit (or before any new dispatch),
 not necessarily the very next idle poll. Keep the spreadsheet private and
 append-only. Full polling remains the default; do not enable fast polling
 until tested against your Google API and workload.
+
+## Desktop panel (experimental)
+
+Install the package in your own Python virtual environment (including Tk):
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[docs]"
+.\.venv\Scripts\python.exe -m primus_gateway.desktop
+```
+
+The installed `primus-gateway-ui` entry point also opens the panel.
+Connection, Tools & permissions, Advanced and Log tabs separate daily
+operation from configuration. Pick Google Sheets or Docs, a credential
+file, a private mailbox, and optional Git path allowlist. For a fresh
+OAuth Sheets mailbox leave its ID blank and click Create private Sheets
+mailbox, then Start gateway. Docs requires an existing document.
+Plugin entry points are listed without importing them. Opt in by name.
+MCP supports one existing trusted stdio executable and explicit arguments;
+the panel does not install servers or turn read-only annotations into a
+sandbox. No automatic discovery or execution of downloaded tools.
+
+Profiles are saved under ~/.universal-gateway/desktop with a separate
+runtime directory, journal and token cache for each profile. They store
+credential paths, not credential contents. Do not put secrets in MCP
+arguments or profile names. Use a new profile and private mailbox when
+changing exposed tools or permissions; existing profiles allow transport
+tuning without changing their scope. Save, start and stop are local actions.
+The panel runs the same CLI in a subprocess and uses a cooperative stop
+signal rather than killing an in-flight operation. Authorization or a tool
+call may need to finish before shutdown. The status "Worker running" means
+the local mailbox lock is acquired, not a confirmed Google API health check.
+One desktop instance and one standalone worker per mailbox are enforced
+locally; this is not a distributed lock across computers or separate
+campaign implementations.
+
+The desktop is independent of World of Primus and does not migrate any
+campaign state. Existing CLI options remain supported. Tkinter was chosen
+over Electron or a local web service to avoid additional dependencies,
+network exposure and a second RPC engine. The UI is English for this
+standalone public project; localization and additional MCP servers can
+follow after testing. No automatic publication, write tools or remote
+installation are enabled. The native window itself needs a manual GUI test.
