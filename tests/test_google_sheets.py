@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from primus_gateway.core import Gateway, Registry
@@ -29,10 +30,27 @@ class FakeSession:
         self.responses = [RESPONSE_HEADER[:]]
         self.writes = []
         self.failure = None
+        self.reads = []
 
     def get(self, url, **kwargs):
         self.read_params = kwargs["params"]
-        return Reply({"valueRanges": [{"values": self.requests}, {"values": self.responses}]})
+        ranges = [value for key, value in self.read_params if key == "ranges"]
+        self.reads.append(ranges)
+        columns = {"Requests!A1:D": (self.requests, 0, 4),
+                   "Responses!A1:G": (self.responses, 0, 7),
+                   "Responses!A1:A": (self.responses, 0, 1),
+                   "Responses!C1:G": (self.responses, 2, 7)}
+        values = []
+        for name in ranges:
+            rows, start, end = columns[name]
+            projected = [row[start:end] for row in rows]
+            for row in projected:
+                while row and row[-1] == "":
+                    row.pop()
+            while projected and not projected[-1]:
+                projected.pop()
+            values.append({"values": projected})
+        return Reply({"valueRanges": values})
 
     def post(self, url, **kwargs):
         self.writes.append((url, kwargs))
@@ -140,6 +158,66 @@ class SheetsTest(unittest.TestCase):
         self.session.requests[-1][1] = "tools.list"
         with self.assertRaisesRegex(ValueError, "completed request was modified"):
             self.transport.poll(self.gateway)
+
+    def test_idle_metadata_skips_result_cells(self):
+        transport = SheetsTransport(self.session, "abc", idle_fast=True)
+        self.session.requests.append(["first", "system.ping", "{}", "PENDING"])
+        self.assertEqual(transport.poll(self.gateway), 1)
+        self.assertEqual(transport.poll(self.gateway), 0)  # full audit after append
+        self.assertEqual(transport.poll(self.gateway), 0)
+        self.assertEqual(self.session.reads[-1], [
+            "Requests!A1:D", "Responses!A1:A", "Responses!C1:G"])
+        self.assertEqual(transport.last_stats["read_mode"], "metadata")
+        self.assertEqual(transport.last_stats["response_rows"], 1)
+
+    def test_new_request_forces_full_audit_before_dispatch(self):
+        transport = SheetsTransport(self.session, "abc", idle_fast=True)
+        self.session.requests.append(["first", "system.ping", "{}", "PENDING"])
+        transport.poll(self.gateway)
+        transport.poll(self.gateway)
+        # Changing only Result is invisible in metadata, but must be
+        # detected by the full audit triggered by a new request.
+        self.session.responses[1][1] = "{}"
+        self.assertEqual(transport.poll(self.gateway), 0)
+        self.session.requests.append(["second", "tools.call",
+            '{"tool":"demo.echo","arguments":{}}', "PENDING"])
+        with self.assertRaisesRegex(ValueError, "response integrity"):
+            transport.poll(self.gateway)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.session.reads[-1], ["Requests!A1:D", "Responses!A1:G"])
+
+    def test_periodic_full_audit_detects_result_only_edit(self):
+        transport = SheetsTransport(self.session, "abc", idle_fast=True)
+        self.session.requests.append(["first", "system.ping", "{}", "PENDING"])
+        with patch("primus_gateway.google_sheets.time.monotonic", return_value=100):
+            transport.poll(self.gateway)
+            transport.poll(self.gateway)
+        self.session.responses[1][1] = "{}"
+        with patch("primus_gateway.google_sheets.time.monotonic", return_value=131):
+            with self.assertRaisesRegex(ValueError, "response integrity"):
+                transport.poll(self.gateway)
+
+    def test_metadata_edit_and_ambiguous_append_force_full_read(self):
+        transport = SheetsTransport(self.session, "abc", idle_fast=True)
+        self.assertEqual(transport.poll(self.gateway), 0)
+        self.session.requests.append(["second", "tools.call",
+            '{"tool":"demo.echo","arguments":{}}', "PENDING"])
+        self.session.failure = TimeoutError("accepted before connection dropped")
+        with self.assertRaises(TimeoutError):
+            transport.poll(self.gateway)
+        self.assertEqual(transport.poll(self.gateway), 0)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.session.reads[-1], ["Requests!A1:D", "Responses!A1:G"])
+        self.session.responses[1][5] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "response integrity"):
+            transport.poll(self.gateway)
+
+    def test_explicit_snapshot_never_uses_metadata_cache(self):
+        transport = SheetsTransport(self.session, "abc", idle_fast=True)
+        transport.poll(self.gateway)
+        transport.poll(self.gateway)
+        transport.snapshot()
+        self.assertEqual(self.session.reads[-1], ["Requests!A1:D", "Responses!A1:G"])
 
     def test_strict_headers_and_args(self):
         with self.assertRaises(ValueError):
