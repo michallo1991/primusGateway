@@ -177,3 +177,20 @@ one batch, not a cursor. A compromised spreadsheet editor can forge
 requests and responses; checksums detect accidental corruption, not
 authenticity. Do not reuse the original ad hoc test sheet without matching
 headers and removing its test data; preferably create a fresh mailbox.
+
+### Experimental idle polling
+
+Use `--idle-fast-sheets` to skip downloading historical Result cells during
+unchanged, idle cycles. The first read and at least one full audit every
+30 seconds validate all response bodies. Idle checks still read all request
+rows and the response ID/status/part/hash columns. Any change in that
+metadata forces a complete validated snapshot before a tool can execute.
+An append attempt invalidates the idle cache, including on an uncertain
+network result. The public snapshot() method always reads the full mailbox.
+
+This reduces bytes transferred while idle, not the number of API requests
+per idle poll. A changed mailbox can incur an extra read. Edits to Result
+alone are detected on the next full audit (or before any new dispatch),
+not necessarily the very next idle poll. Keep the spreadsheet private and
+append-only. Full polling remains the default; do not enable fast polling
+until tested against your Google API and workload.
