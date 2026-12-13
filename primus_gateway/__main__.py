@@ -8,6 +8,7 @@ import sys
 
 from .core import Gateway, Registry, encode
 from .git_plugin import GitPlugin
+from .mcp import MCPStdioClient
 from .google_docs import document_id, serve
 
 
@@ -31,6 +32,10 @@ def main():
     parser.add_argument("--key", type=Path,
                         help="Local service-account JSON (Docs transport only)")
     parser.add_argument("--once", action="store_true")
+    parser.add_argument("--mcp-command", help="Configured local MCP server executable")
+    parser.add_argument("--mcp-arg", action="append", default=[],
+                        help="Argument for the configured MCP server; repeatable")
+    parser.add_argument("--mcp-name", default="local", help="Short MCP server label")
     args = parser.parse_args()
     if bool(args.repo) != bool(args.allow):
         parser.error("--repo and explicit --allow patterns must be supplied together")
@@ -38,6 +43,8 @@ def main():
         parser.error("--document and --key must be supplied together")
     if args.once and not args.document:
         parser.error("--once requires --document")
+    if args.mcp_arg and not args.mcp_command:
+        parser.error("--mcp-arg requires --mcp-command")
 
     repo_root = args.repo.resolve(strict=True) if args.repo else None
     database = args.database.expanduser().resolve()
@@ -59,8 +66,21 @@ def main():
     if repo_root:
         GitPlugin(repo_root, args.allow).register(registry)
 
+    mcp_client = None
+    if args.mcp_command:
+        mcp_client = MCPStdioClient(
+            [args.mcp_command, *args.mcp_arg], name=args.mcp_name
+        )
+        try:
+            mcp_client.start()
+            mcp_client.register(registry)
+        except Exception:
+            mcp_client.close()
+            parser.error("could not initialize the configured MCP server")
+
     _prepare_private_storage(database)
-    scope = encode([str(repo_root) if repo_root else None, sorted(args.allow)])
+    scope = encode([str(repo_root) if repo_root else None, sorted(args.allow),
+                    [args.mcp_command, args.mcp_arg, args.mcp_name] if args.mcp_command else None])
     fingerprint = hashlib.sha256(scope.encode()).hexdigest()
     channel = ("docs:" + args.document if args.document else "stdin") + ":" + fingerprint
     gateway = Gateway(registry, database, channel)
@@ -84,6 +104,8 @@ def main():
         pass
     finally:
         gateway.close()
+        if mcp_client:
+            mcp_client.close()
 
 
 if __name__ == "__main__":
