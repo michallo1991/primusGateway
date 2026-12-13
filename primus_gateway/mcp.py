@@ -10,6 +10,8 @@ import queue
 import re
 import subprocess
 import threading
+import time
+from collections import Counter
 
 from .core import ToolError, unique
 
@@ -47,15 +49,16 @@ class MCPStdioClient:
             raise RuntimeError("could not start configured MCP server") from None
         threading.Thread(target=self._reader, daemon=True, name="primus-mcp-reader").start()
         try:
+            deadline = time.monotonic() + self.timeout
             initialized = self._request("initialize", {
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": {},
                 "clientInfo": {"name": "Primus Gateway", "version": "0.1.0"},
-            })
+            }, deadline=deadline)
             if not isinstance(initialized, dict) or initialized.get("protocolVersion") != PROTOCOL_VERSION:
                 raise RuntimeError("MCP server negotiated an unsupported protocol version")
             self._notify("notifications/initialized", {})
-            self.tools = self._list_tools()
+            self.tools = self._list_tools(deadline=deadline)
             return self
         except Exception:
             self.close()
@@ -93,14 +96,18 @@ class MCPStdioClient:
     def _notify(self, method, params):
         self._send({"jsonrpc": "2.0", "method": method, "params": params})
 
-    def _request(self, method, params):
+    def _request(self, method, params, *, deadline=None):
         with self.lock:
+            deadline = min(deadline, time.monotonic() + self.timeout) if deadline is not None else time.monotonic() + self.timeout
             request_id = self.next_id
             self.next_id += 1
             self._send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
             while True:
                 try:
-                    line = self.messages.get(timeout=self.timeout)
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise queue.Empty
+                    line = self.messages.get(timeout=remaining)
                 except queue.Empty:
                     self.close()
                     raise ToolError("mcp_timeout") from None
@@ -131,11 +138,11 @@ class MCPStdioClient:
                     raise ToolError("mcp_protocol_error")
                 return message["result"]
 
-    def _list_tools(self):
+    def _list_tools(self, *, deadline=None):
         tools, cursor, seen = [], None, set()
         for _ in range(20):
             params = {"cursor": cursor} if cursor else {}
-            result = self._request("tools/list", params)
+            result = self._request("tools/list", params, deadline=deadline)
             if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
                 raise ToolError("mcp_protocol_error")
             tools.extend(result["tools"])
@@ -157,6 +164,9 @@ class MCPStdioClient:
         return safe[:64]
 
     def register(self, registry):
+        # Ambiguous normalized names must never silently select one server tool.
+        counts = Counter(self._safe_component(tool["name"]) for tool in self.tools
+                         if isinstance(tool, dict) and isinstance(tool.get("name"), str))
         for tool in self.tools:
             if not isinstance(tool, dict):
                 continue
@@ -171,6 +181,10 @@ class MCPStdioClient:
                     or schema.get("type", "object") != "object"):
                 continue
             gateway_name = "mcp_" + self._safe_component(self.name) + "." + self._safe_component(original)
+            if counts[self._safe_component(original)] != 1:
+                continue
+            if gateway_name in registry.tools:
+                raise ValueError("MCP tool namespace collision")
             description = tool.get("description") or "Read-only MCP tool"
             if not isinstance(description, str):
                 description = "Read-only MCP tool"
