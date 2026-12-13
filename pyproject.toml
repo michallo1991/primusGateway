@@ -26,5 +26,8 @@ docs = ["google-auth>=2,<3", "google-auth-oauthlib>=1.2,<2", "requests>=2,<3"]
 [project.scripts]
 primus-gateway = "primus_gateway.__main__:main"
 
+[project.gui-scripts]
+primus-gateway-ui = "primus_gateway.desktop:main"
+
 [tool.setuptools.packages.find]
 include = ["primus_gateway*"]
