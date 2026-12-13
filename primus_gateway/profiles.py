@@ -27,6 +27,9 @@ def validate_profile(value, *, creating=False):
         p[key] = p[key].strip()
     if not NAME.fullmatch(p["name"]):
         raise ValueError("profile name: 1–48 letters, digits, underscores or hyphens")
+    p["name"] = p["name"].lower()
+    if re.fullmatch(r"(?:con|prn|aux|nul|com[0-9]|lpt[0-9])", p["name"]):
+        raise ValueError("reserved profile name")
     if p["transport"] not in ("sheets", "docs") or p["auth"] not in ("oauth", "service"):
         raise ValueError("invalid transport or authentication")
     if creating:
@@ -91,6 +94,8 @@ class Profiles:
 
     def save(self, value):
         p = validate_profile(value)
+        if p["repo"] and self.root.resolve().is_relative_to(Path(p["repo"])):
+            raise ValueError("profile storage must remain outside the exposed repository")
         # Bind a mailbox to one profile and one set of permissions. Reusing an
         # old mailbox with changed permissions can replay stale queued requests.
         for name in self.list():
