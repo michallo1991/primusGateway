@@ -157,6 +157,8 @@ class SheetsTransport:
         self._idle_signature = None
         self._last_full = None
         self._idle_stats = None
+        self._read_calls = 0
+        self._read_bytes = 0
         self.id = spreadsheet_id(spreadsheet)
         self.url = "https://sheets.googleapis.com/v4/spreadsheets/" + self.id
 
@@ -167,7 +169,11 @@ class SheetsTransport:
             timeout=30,
         )
         response.raise_for_status()
-        ranges = response.json().get("valueRanges", [])
+        payload = response.json()
+        self._read_calls += 1
+        body = getattr(response, "content", None)
+        self._read_bytes += len(body) if isinstance(body, bytes) else len(canonical(payload).encode("utf-8"))
+        ranges = payload.get("valueRanges", [])
         if len(ranges) != len(names):
             raise ValueError("mailbox sheets missing")
         return [item.get("values", []) for item in ranges]
@@ -237,8 +243,10 @@ class SheetsTransport:
         if type(limit) is not int or not 1 <= limit <= 4:
             raise ValueError("invalid poll limit")
         started = time.monotonic()
+        self._read_calls = self._read_bytes = 0
         if self._unchanged_idle():
-            self.last_stats = dict(self._idle_stats, read_mode="metadata")
+            self.last_stats = dict(self._idle_stats, read_mode="metadata",
+                                   read_calls=self._read_calls, read_bytes=self._read_bytes)
             return 0
         requests, responses, existing_rows = self.snapshot()
         read_ms = round((time.monotonic() - started) * 1000)
@@ -246,7 +254,8 @@ class SheetsTransport:
         count = 0
         pending = len(set(requests) - set(responses))
         self.last_stats = {"requests": len(requests), "pending": pending,
-                           "response_rows": existing_rows, "max_rows": MAX_ROWS, "read_mode": "full"}
+                           "response_rows": existing_rows, "max_rows": MAX_ROWS, "read_mode": "full",
+                           "read_calls": self._read_calls, "read_bytes": self._read_bytes}
         for rid, raw in requests.items():
             if rid in responses:
                 continue
@@ -275,9 +284,17 @@ class SheetsTransport:
     def serve(self, gateway, *, once=False, stop=None):
         from requests import RequestException
         delay = 3
+        last_report = None
         while stop is None or not stop():
             try:
                 self.poll(gateway)
+                now = time.monotonic()
+                if self.idle_fast and self.report and (last_report is None or now - last_report >= 30):
+                    stats = self.last_stats
+                    self.report(f"Sheets poll | mode={stats['read_mode']} | "
+                                f"reads={stats['read_calls']} | bytes={stats['read_bytes']} | "
+                                f"pending={stats['pending']}")
+                    last_report = now
                 delay = 3
             except RequestException as exc:
                 status = getattr(getattr(exc, "response", None), "status_code", None)
