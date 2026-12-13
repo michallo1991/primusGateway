@@ -55,7 +55,9 @@ def main():
                         help="Explicitly load an installed plugin entry point; repeatable")
     parser.add_argument("--tool-policy", help="Exact-name JSON object: allow, ask or deny; unlisted tools denied")
     parser.add_argument("--local-approval", action="store_true", help="Open a local approval window for ask tools")
-    parser.add_argument("--list-tools", action="store_true", help="Inspect locally configured tool names and permissions, without Google access")
+    discovery = parser.add_mutually_exclusive_group()
+    discovery.add_argument("--list-tools", action="store_true", help="Inspect locally configured tool names and permissions, without Google access")
+    discovery.add_argument("--list-tools-json", action="store_true", help="Machine-readable local tool inventory; no Google access or journal")
     parser.add_argument("--list-plugins", action="store_true",
                         help="List installed plugin entry points and exit")
     args = parser.parse_args()
@@ -72,6 +74,8 @@ def main():
     if args.local_approval and policy is None:
         parser.error('--local-approval requires --tool-policy')
     google_transport = bool(args.document or args.sheets or args.create_sheets)
+    if (args.list_tools or args.list_tools_json) and google_transport:
+        parser.error("local discovery does not accept a Google transport")
     if google_transport and (bool(args.key) == bool(args.oauth_client)):
         parser.error("Google transport requires exactly one of --key or --oauth-client")
     if not google_transport and (args.key or args.oauth_client or args.token_file):
@@ -91,7 +95,7 @@ def main():
 
     repo_root = args.repo.resolve(strict=True) if args.repo else None
     database = args.database.expanduser().resolve()
-    if repo_root and database.is_relative_to(repo_root):
+    if repo_root and database.is_relative_to(repo_root) and not (args.list_tools or args.list_tools_json):
         parser.error("keep the journal outside the exposed repository")
 
     key = None
@@ -144,6 +148,10 @@ def main():
 
     gateway = None
     try:
+        if args.list_tools_json:
+            from .tool_inventory import inventory
+            print(encode(inventory(registry)), flush=True)
+            return
         if args.list_tools:
             for name in sorted(registry.tools):
                 print(name + ' = ' + registry.permission(name))
