@@ -10,6 +10,7 @@ from primus_gateway.core import Gateway, Registry, ToolError, encode
 from primus_gateway.git_plugin import GitPlugin
 from primus_gateway.google_docs import poll, document_id
 from primus_gateway.google_auth import get_credentials, _save_token
+from primus_gateway.storage import ensure_private_directory
 from primus_gateway.mcp import MCPStdioClient
 from primus_gateway.plugins import load_plugins
 
@@ -143,6 +144,21 @@ class GoogleAuthTest(unittest.TestCase):
             get_credentials()
         with self.assertRaises(ValueError):
             get_credentials(service_account="key.json", oauth_client="client.json")
+
+    def test_private_storage_does_not_change_shared_parent_permissions(self):
+        if os.name == "nt":
+            self.skipTest("POSIX directory modes are not available on Windows")
+        with tempfile.TemporaryDirectory() as tmp:
+            shared = Path(tmp) / "shared"
+            shared.mkdir()
+            shared.chmod(0o755)
+            with self.assertRaises(PermissionError):
+                ensure_private_directory(shared)
+            import stat
+            self.assertEqual(stat.S_IMODE(shared.stat().st_mode), 0o755)
+            private = Path(tmp) / "new" / "nested"
+            ensure_private_directory(private)
+            self.assertEqual(stat.S_IMODE(private.stat().st_mode), 0o700)
 
     def test_token_cache_is_written_atomically_with_private_permissions(self):
         class Credentials:
