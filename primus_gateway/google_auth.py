@@ -1,4 +1,5 @@
-"""Google Docs credentials for a local desktop installation."""
+"""Google credentials for a local desktop installation."""
+import json
 import os
 from pathlib import Path
 
@@ -23,8 +24,11 @@ def _save_token(path, credentials):
         os.chmod(path, 0o600)
 
 
-def get_credentials(*, service_account=None, oauth_client=None, token_file=None):
+def get_credentials(*, service_account=None, oauth_client=None, token_file=None, scopes=None):
     """Load a service account or perform/reuse installed-app OAuth consent."""
+    scopes = list(SCOPES if scopes is None else scopes)
+    if not scopes:
+        raise ValueError("at least one scope required")
     if bool(service_account) == bool(oauth_client):
         raise ValueError("choose exactly one Google authentication method")
     if oauth_client and not token_file:
@@ -37,7 +41,7 @@ def get_credentials(*, service_account=None, oauth_client=None, token_file=None)
     if service_account:
         return ServiceCredentials.from_service_account_file(
             str(Path(service_account).expanduser().resolve(strict=True)),
-            scopes=SCOPES,
+            scopes=scopes,
         )
 
     try:
@@ -57,7 +61,10 @@ def get_credentials(*, service_account=None, oauth_client=None, token_file=None)
         ensure_private_file(token_path)
     credentials = None
     if token_path.is_file():
-        credentials = UserCredentials.from_authorized_user_file(str(token_path), SCOPES)
+        saved = json.loads(token_path.read_text(encoding="utf-8"))
+        if set(saved.get("scopes") or []) != set(scopes):
+            raise ValueError("token scope mismatch; select a separate token cache")
+        credentials = UserCredentials.from_authorized_user_file(str(token_path), scopes)
 
     if credentials and credentials.expired and credentials.refresh_token:
         try:
@@ -68,7 +75,7 @@ def get_credentials(*, service_account=None, oauth_client=None, token_file=None)
             credentials = None
 
     if not credentials or not credentials.valid:
-        flow = InstalledAppFlow.from_client_secrets_file(str(client_path), SCOPES)
+        flow = InstalledAppFlow.from_client_secrets_file(str(client_path), scopes)
         credentials = flow.run_local_server(
             host="localhost", port=0, open_browser=True,
             authorization_prompt_message="Open this URL to authorize Primus Gateway: {url}",
