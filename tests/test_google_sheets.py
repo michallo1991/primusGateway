@@ -161,7 +161,8 @@ class SheetsTest(unittest.TestCase):
 
     def test_idle_metadata_skips_result_cells(self):
         transport = SheetsTransport(self.session, "abc", idle_fast=True)
-        self.session.requests.append(["first", "system.ping", "{}", "PENDING"])
+        self.session.requests.append(["first", "tools.call", canonical({"tool": "demo.echo",
+            "arguments": {"value": "a" * 1000}}), "PENDING"])
         self.assertEqual(transport.poll(self.gateway), 1)
         self.assertEqual(transport.poll(self.gateway), 0)  # full audit after append
         full_bytes = transport.last_stats["read_bytes"]
