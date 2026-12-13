@@ -41,7 +41,7 @@ class MultiMCPTest(unittest.TestCase):
             "local": {"command": "python", "args": ["one argument", "--flag"]},
             "other": {"type": "stdio", "command": "node", "env": {}},
             "secret": {"command": "node", "env": {"TOKEN": "never copied"}},
-            "remote": {"type": "http", "url": "https://example.test"},
+            "remote": {"type": "http", "url": "https://example.test/mcp", "headers": {"Authorization": "never copied"}},
             "disabled": {"command": "node", "disabled": True},
             "cwd": {"command": "node", "cwd": "/tmp"},
         }})
