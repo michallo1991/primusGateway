@@ -29,17 +29,20 @@ class MCPDialog(simpledialog.Dialog):
         self.name = ttk.Entry(master, width=60)
         self.name.pack(fill="x")
         self.name.insert(0, self.server["name"])
-        ttk.Label(master, text="Trusted executable (absolute path recommended)").pack(anchor="w", pady=(8, 0))
+        ttk.Label(master, text="Transport").pack(anchor="w", pady=(8, 0))
+        self.transport = tk.StringVar(value="http" if "url" in self.server else "stdio")
+        ttk.Combobox(master, textvariable=self.transport, values=("stdio", "http"), state="readonly").pack(fill="x")
+        ttk.Label(master, text="Executable (stdio) or endpoint URL (HTTP)").pack(anchor="w", pady=(8, 0))
         row = ttk.Frame(master)
         row.pack(fill="x")
         self.executable = ttk.Entry(row, width=54)
         self.executable.pack(side="left", fill="x", expand=True)
-        self.executable.insert(0, self.server["command"])
+        self.executable.insert(0, self.server.get("command", self.server.get("url", "")))
         ttk.Button(row, text="Browse…", command=self.browse).pack(side="left")
         ttk.Label(master, text="Arguments — one per line; do not enter secrets").pack(anchor="w", pady=(8, 0))
         self.arguments = tk.Text(master, height=7, width=64)
         self.arguments.pack(fill="both", expand=True)
-        self.arguments.insert("1.0", "\n".join(self.server["args"]))
+        self.arguments.insert("1.0", "\n".join(self.server.get("args", [])))
         return self.name
 
     def browse(self):
@@ -50,9 +53,15 @@ class MCPDialog(simpledialog.Dialog):
 
     def validate(self):
         try:
-            self.candidate = validate_servers([dict(
-                name=self.name.get().strip(), command=self.executable.get().strip(),
-                args=self.arguments.get("1.0", "end-1c").splitlines())])[0]
+            name, address = self.name.get().strip(), self.executable.get().strip()
+            args = self.arguments.get("1.0", "end-1c").splitlines()
+            if self.transport.get() == "http":
+                if args:
+                    raise ValueError("HTTP servers do not accept command arguments")
+                candidate = dict(name=name, url=address)
+            else:
+                candidate = dict(name=name, command=address, args=args)
+            self.candidate = validate_servers([candidate])[0]
             return True
         except ValueError as exc:
             messagebox.showerror("MCP server", str(exc), parent=self)
@@ -159,13 +168,13 @@ class Panel:
                   "New tools are denied in explicit mode. Write tools stay blocked. "
                   "Changing permissions requires a new profile and private mailbox.",
                   wraplength=680).pack(anchor="w", pady=4)
-        ttk.Label(mcp_tab, text="Local MCP servers (stdio)", font=("TkDefaultFont", 14, "bold")).pack(anchor="w")
-        ttk.Label(mcp_tab, text="Add trusted executables or import a compatible JSON configuration. "
+        ttk.Label(mcp_tab, text="MCP servers (stdio / Streamable HTTP)", font=("TkDefaultFont", 14, "bold")).pack(anchor="w")
+        ttk.Label(mcp_tab, text="Add trusted executables or endpoint URLs, or import a compatible JSON configuration. "
                   "Import does not run servers. Up to six per profile. No secrets in command arguments.",
                   wraplength=680).pack(anchor="w", pady=6)
         self.mcp_tree = ttk.Treeview(mcp_tab, columns=("command",), show="tree headings", selectmode="browse", height=8)
         self.mcp_tree.heading("#0", text="Server")
-        self.mcp_tree.heading("command", text="Executable")
+        self.mcp_tree.heading("command", text="Executable / endpoint")
         self.mcp_tree.column("#0", width=150)
         self.mcp_tree.column("command", width=480)
         self.mcp_tree.pack(fill="both", expand=True, pady=4)
@@ -176,8 +185,8 @@ class Panel:
             button = ttk.Button(mcp_buttons, text=label, command=callback)
             button.pack(side="left", padx=3)
             self.editors.append((button, "normal"))
-        ttk.Label(mcp_tab, text="Servers run with local OS permissions. HTTP, environment settings and "
-                  "custom working directories are not imported. Review tools in Tool policy after changes.",
+        ttk.Label(mcp_tab, text="Local executables run with OS permissions; remote servers receive tool arguments. "
+                  "HTTP requires loopback or HTTPS. Authentication, environment and custom working directories are not imported. Review tool permissions.",
                   wraplength=680).pack(anchor="w", pady=4)
         for key, text in [("compact", "Compact Unicode responses (experimental)"),
                           ("idle_fast", "Metadata-only idle polling (experimental)")]:
@@ -266,7 +275,7 @@ class Panel:
             self.mcp_tree.insert("", "end", iid="primary", text=self.mcp_primary["name"],
                                  values=(self.mcp_primary["command"],))
         for index, server in enumerate(self.mcp_extras):
-            self.mcp_tree.insert("", "end", iid=str(index), text=server["name"], values=(server["command"],))
+            self.mcp_tree.insert("", "end", iid=str(index), text=server["name"], values=(server.get("url", server.get("command")),))
 
     def change_mcp(self, primary, extras):
         if self.running:
@@ -303,7 +312,7 @@ class Panel:
             return
         key = chosen[0]
         server = self.mcp_primary if key == "primary" else self.mcp_extras[int(key)]
-        if any("\n" in arg or "\r" in arg for arg in server["args"]):
+        if any("\n" in arg or "\r" in arg for arg in server.get("args", [])):
             messagebox.showerror("MCP server", "This server has multiline arguments; edit the local configuration externally.")
             return
         dialog = MCPDialog(self.root, server)
@@ -311,7 +320,10 @@ class Panel:
             try:
                 extras = list(self.mcp_extras)
                 if key == "primary":
-                    self.change_mcp(dialog.result, extras)
+                    if "url" in dialog.result:
+                        self.change_mcp(None, [dialog.result, *extras])
+                    else:
+                        self.change_mcp(dialog.result, extras)
                 else:
                     extras[int(key)] = dialog.result
                     self.change_mcp(self.mcp_primary, extras)
@@ -340,11 +352,11 @@ class Panel:
             with open(path, encoding="utf-8-sig") as file:
                 servers, skipped = import_config(file.read(256001))
             if not servers:
-                raise ValueError("No compatible stdio servers. Entries with environment, HTTP or other unsupported fields are skipped.")
-            preview = "\n".join(server["name"] + ": " + server["command"] for server in servers)
+                raise ValueError("No compatible MCP servers. Entries with authentication, environment or unsupported fields are skipped.")
+            preview = "\n".join(server["name"] + ": " + server.get("url", server.get("command", "")) for server in servers)
             if skipped:
                 preview += "\nSkipped unsupported entries: " + ", ".join(skipped)
-            if messagebox.askyesno("Import MCP configuration", "Review trusted executables before importing:\n" + preview + "\nImport these servers?"):
+            if messagebox.askyesno("Import MCP configuration", "Review trusted executables and endpoints before importing:\n" + preview + "\nImport these servers?"):
                 self.change_mcp(self.mcp_primary, [*self.mcp_extras, *servers])
         except (ValueError, OSError, RecursionError) as exc:
             messagebox.showerror("MCP import", str(exc))
@@ -410,7 +422,7 @@ class Panel:
         except (ValueError, OSError) as exc:
             messagebox.showerror("Discovery", str(exc))
             return
-        if not messagebox.askyesno("Discover tools", "Start the configured trusted plugins and MCP server for local discovery? No Google credentials or tool calls are sent by the gateway."):
+        if not messagebox.askyesno("Discover tools", "Start configured trusted plugins and connect to MCP endpoints for discovery? Remote servers receive initialization and tool-list requests. No Google credentials or tool calls are sent by the gateway."):
             return
         self.scanning = True
         self.set_running(True)
@@ -473,7 +485,7 @@ class Panel:
                 "Only use a private mailbox. Every editor can issue requests.\n"
                 "Selected Git paths: " + (", ".join(p["allow"]) or "none") +
                 "\nPlugins: " + (", ".join(p["plugins"]) or "none") +
-                "\nMCP: " + (", ".join(server["name"] + ": " + server["command"] for server in combined_servers(p["mcp_command"], p["mcp_args"], p["mcp_name"], p["mcp_servers"])) or "disabled") +
+                "\nMCP: " + (", ".join(server["name"] + ": " + server.get("url", server.get("command", "")) for server in combined_servers(p["mcp_command"], p["mcp_args"], p["mcp_name"], p["mcp_servers"])) or "disabled") +
                 "\nTool policy: " + ("legacy read-only" if p["tool_policy"] is None else json.dumps(p["tool_policy"], sort_keys=True)) +
                 "\nContinue with these local permissions?"):
                 return
