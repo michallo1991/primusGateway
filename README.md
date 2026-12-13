@@ -123,9 +123,9 @@ The gateway never loads every installed plugin automatically.
 python -m unittest discover -s tests -v
 ```
 
-Planned: user OAuth, automated mailbox rotation, config profiles,
-policy-bound local approvals, richer MCP compatibility, GUI, and only
-then a separate Primus campaign adapter. Keep the existing campaign
+Planned: automated mailbox rotation, config profiles, policy-bound
+local approvals, richer MCP compatibility, GUI, and only then a separate
+Primus campaign adapter. Keep the existing campaign
 gateway and its journal untouched until migration tests pass.
 
 ## Development
