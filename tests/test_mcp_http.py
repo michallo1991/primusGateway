@@ -2,6 +2,8 @@
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import sys
+import subprocess
 import threading
 import unittest
 
@@ -132,6 +134,20 @@ class HTTPTest(unittest.TestCase):
                 with self.assertRaisesRegex(ToolError, code):
                     MCPHttpClient(url).start()
                 self.assertEqual([x[0] for x in seen], ["initialize"])
+
+    def test_mixed_stdio_http_inventory_in_same_worker(self):
+        from test_multi_mcp import server
+        from primus_gateway.tool_inventory import parse_inventory
+        with local_server() as (url, seen):
+            configs = [server("local"), {"name":"remote","url":url}]
+            args = ["--mcp-server=" + json.dumps(spec) for spec in configs]
+            result = subprocess.run([sys.executable, "-m", "primus_gateway",
+                "--list-tools-json", *args], capture_output=True, text=True,
+                timeout=60, check=True)
+            self.assertEqual(parse_inventory(result.stdout),
+                             {"mcp_local.read": True, "mcp_remote.read": True})
+            self.assertEqual([x[0] for x in seen],
+                             ["initialize", "notifications/initialized", "tools/list", "DELETE"])
 
     def test_config_and_import(self):
         for url in ("http://192.168.1.2/mcp", "http://localhost/mcp",
