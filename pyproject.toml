@@ -21,7 +21,7 @@ requires-python = ">=3.10"
 dependencies = []
 
 [project.optional-dependencies]
-docs = ["google-auth>=2,<3", "requests>=2,<3"]
+docs = ["google-auth>=2,<3", "google-auth-oauthlib>=1.2,<2", "requests>=2,<3"]
 
 [project.scripts]
 primus-gateway = "primus_gateway.__main__:main"
