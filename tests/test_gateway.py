@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -8,6 +9,7 @@ import unittest
 from primus_gateway.core import Gateway, Registry, ToolError, encode
 from primus_gateway.git_plugin import GitPlugin
 from primus_gateway.google_docs import poll, document_id
+from primus_gateway.google_auth import get_credentials, _save_token
 from primus_gateway.mcp import MCPStdioClient
 from primus_gateway.plugins import load_plugins
 
@@ -133,6 +135,28 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(session.payload["writeControl"],{"requiredRevisionId":"r1"})
         self.assertIn("RESPONSE-p:",session.payload["requests"][0]["insertText"]["text"])
         self.assertEqual(document_id("https://docs.google.com/document/d/abc/edit"),"abc")
+
+
+class GoogleAuthTest(unittest.TestCase):
+    def test_auth_method_must_be_explicit(self):
+        with self.assertRaises(ValueError):
+            get_credentials()
+        with self.assertRaises(ValueError):
+            get_credentials(service_account="key.json", oauth_client="client.json")
+
+    def test_token_cache_is_written_atomically_with_private_permissions(self):
+        class Credentials:
+            def to_json(self):
+                return '{"token":"test"}'
+        with tempfile.TemporaryDirectory() as tmp:
+            token = Path(tmp) / "private" / "token.json"
+            _save_token(token, Credentials())
+            self.assertEqual(token.read_text(encoding="utf-8"), '{"token":"test"}')
+            self.assertFalse(token.with_name("token.json.tmp").exists())
+            if os.name != "nt":
+                import stat
+                self.assertEqual(stat.S_IMODE(token.stat().st_mode), 0o600)
+                self.assertEqual(stat.S_IMODE(token.parent.stat().st_mode), 0o700)
 
 
 class PluginTest(unittest.TestCase):
