@@ -1,0 +1,73 @@
+"""Google Docs credentials for a local desktop installation."""
+import os
+from pathlib import Path
+
+SCOPES = ["https://www.googleapis.com/auth/documents"]
+
+
+def _private_parent(path):
+    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    if os.name != "nt":
+        os.chmod(path.parent, 0o700)
+
+
+def _save_token(path, credentials):
+    _private_parent(path)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(credentials.to_json(), encoding="utf-8")
+    if os.name != "nt":
+        os.chmod(temporary, 0o600)
+    os.replace(temporary, path)
+    if os.name != "nt":
+        os.chmod(path, 0o600)
+
+
+def get_credentials(*, service_account=None, oauth_client=None, token_file=None):
+    """Load a service account or perform/reuse installed-app OAuth consent."""
+    if bool(service_account) == bool(oauth_client):
+        raise ValueError("choose exactly one Google authentication method")
+    try:
+        from google.oauth2.service_account import Credentials as ServiceCredentials
+    except ImportError:
+        raise RuntimeError('install Google dependencies with: pip install "primus-gateway[docs]"') from None
+
+    if service_account:
+        return ServiceCredentials.from_service_account_file(
+            str(Path(service_account).expanduser().resolve(strict=True)),
+            scopes=SCOPES,
+        )
+
+    try:
+        from google.auth.transport.requests import Request
+        from google.auth.exceptions import RefreshError
+        from google.oauth2.credentials import Credentials as UserCredentials
+        from google_auth_oauthlib.flow import InstalledAppFlow
+    except ImportError:
+        raise RuntimeError('install OAuth dependencies with: pip install "primus-gateway[docs]"') from None
+
+    client_path = Path(oauth_client).expanduser().resolve(strict=True)
+    token_path = Path(token_file).expanduser().resolve()
+    if not client_path.is_file():
+        raise ValueError("OAuth desktop client file is not a regular file")
+    credentials = None
+    if token_path.is_file():
+        credentials = UserCredentials.from_authorized_user_file(str(token_path), SCOPES)
+
+    if credentials and credentials.expired and credentials.refresh_token:
+        try:
+            credentials.refresh(Request())
+        except RefreshError as exc:
+            if "invalid_grant" not in str(exc).lower():
+                raise
+            credentials = None
+
+    if not credentials or not credentials.valid:
+        flow = InstalledAppFlow.from_client_secrets_file(str(client_path), SCOPES)
+        credentials = flow.run_local_server(
+            host="localhost", port=0, open_browser=True,
+            authorization_prompt_message="Open this URL to authorize Primus Gateway: {url}",
+            success_message="Primus Gateway is authorized. You can close this browser tab.",
+        )
+
+    _save_token(token_path, credentials)
+    return credentials
