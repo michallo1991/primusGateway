@@ -56,7 +56,7 @@ class GitPlugin:
         return sha
 
     def allowed(self, path):
-        if not isinstance(path, str) or not path or len(path) > 1024:
+        if not isinstance(path, str) or not path or len(path) > 256:
             return False
         parts = path.split("/")
         if any(p in ("", ".", "..") or p.startswith(".") for p in parts):
@@ -100,10 +100,10 @@ class GitPlugin:
         sha = self.revision(args)
         offset = self.offset(args)
         # Keep memory and response size bounded even for very large repositories.
-        rows = list(islice(self.entries(sha), offset, offset + 26))
-        paths = [path for path, _, _ in rows[:25]]
+        rows = list(islice(self.entries(sha), offset, offset + 13))
+        paths = [path for path, _, _ in rows[:12]]
         return {"sha": sha, "paths": paths,
-                "next": offset + 25 if len(rows) > 25 else None}
+                "next": offset + 12 if len(rows) > 12 else None}
 
     def read(self, args):
         if (set(args) - {"sha", "path", "offset"}
@@ -161,13 +161,13 @@ class GitPlugin:
             for line_number, line in enumerate(text.splitlines(), 1):
                 if query in line.casefold():
                     matches.append({"path": path, "line": line_number,
-                                    "text": line[:240]})
-                    if len(matches) > offset + 20:
+                                    "text": line[:160]})
+                    if len(matches) > offset + 8:
                         break
-            if len(matches) > offset + 20:
+            if len(matches) > offset + 8:
                 break
-        page = matches[offset:offset + 20]
-        more = len(matches) > offset + 20
+        page = matches[offset:offset + 8]
+        more = len(matches) > offset + 8
         return {"sha": sha, "query": query, "matches": page,
                 "next": offset + len(page) if more else None,
                 "truncated": truncated, "skipped_files": skipped_files}
