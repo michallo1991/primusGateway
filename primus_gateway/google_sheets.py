@@ -285,16 +285,19 @@ class SheetsTransport:
         from requests import RequestException
         delay = 3
         last_report = None
+        last_mode = None
         while stop is None or not stop():
             try:
                 self.poll(gateway)
                 now = time.monotonic()
-                if self.idle_fast and self.report and (last_report is None or now - last_report >= 30):
-                    stats = self.last_stats
+                stats = self.last_stats
+                if self.idle_fast and self.report and (last_report is None or now - last_report >= 30
+                        or stats['read_mode'] != last_mode):
                     self.report(f"Sheets poll | mode={stats['read_mode']} | "
                                 f"reads={stats['read_calls']} | bytes={stats['read_bytes']} | "
                                 f"pending={stats['pending']}")
                     last_report = now
+                    last_mode = stats['read_mode']
                 delay = 3
             except RequestException as exc:
                 status = getattr(getattr(exc, "response", None), "status_code", None)
