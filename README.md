@@ -29,6 +29,29 @@ history, remotes, credentials and Git write operations are not exposed.
 Search is bounded to 500 files / 20 MB per request and returns at most
 20 matches per page.
 
+## MCP stdio adapter (experimental)
+
+The gateway can connect to one locally configured MCP server. The server
+command is selected by the computer's owner, never by the model:
+
+```powershell
+python -m primus_gateway --mcp-command C:\Tools\my-mcp-server.exe --mcp-name docs
+```
+
+Pass server arguments with repeatable `--mcp-arg` options. The adapter
+performs MCP initialization and tool discovery, then exposes only tools
+whose metadata declares `annotations.readOnlyHint: true` and does not
+declare `destructiveHint: true`. The remote input schema is used to
+validate calls. Tools without a read-only hint are hidden.
+
+**Important:** MCP annotations are advisory, not a security sandbox.
+A configured MCP server is arbitrary local code running with the user's
+OS permissions and may perform actions independently of the tools it
+advertises. Only configure servers you trust. The gateway does not launch
+servers based on model-supplied commands. This prototype supports MCP
+stdio tools only, not MCP resources, prompts, HTTP transports or server
+installation.
+
 ## Google Docs (experimental)
 
 Install with `python -m pip install -e ".[docs]"` in your virtual environment.
@@ -57,8 +80,9 @@ authenticated model channel. The local journal contains private results.
 Do not expose secrets even if committed; filename exclusions are not a
 secret scanner. Use a dedicated checkout and narrow allowlist. Local
 plugin code is trusted Python code, not sandboxed. The initial registry
-only exposes explicitly enabled read-only tools. No writes, shell tool,
-remote Git operations, arbitrary MCP servers or dynamic plugin loading.
+only exposes explicitly enabled read-only tools. No Git writes, shell tool or remote Git operations. MCP server execution
+must be explicitly configured by the local operator; the configured server
+itself is trusted code and is not sandboxed.
 No automatic cleanup/rotation of the document or journal yet.
 
 ## Plugin contract
