@@ -31,59 +31,168 @@ class ToolError(Exception):
     def __init__(self, code="tool_failed"):
         if not isinstance(code, str) or not ERROR_CODE.fullmatch(code):
             code = "tool_failed"
+        self.code = code
         super().__init__(code)
 
 
-def _check_schema(value, schema, depth=0):
-    """Validate the safe JSON-Schema subset used by plugins; no external dependency."""
-    if depth > 16 or not isinstance(schema, dict):
-        raise ToolError("invalid_arguments")
-    kind = schema.get("type")
+def _resolve_schema_ref(root, reference):
+    if reference == "#":
+        return root
+    if not isinstance(reference, str) or not reference.startswith("#/"):
+        raise ToolError("invalid_tool_schema")
+    current = root
+    for part in reference[2:].split("/"):
+        part = part.replace("~1", "/").replace("~0", "~")
+        if not isinstance(current, dict) or part not in current:
+            raise ToolError("invalid_tool_schema")
+        current = current[part]
+    if not isinstance(current, dict):
+        raise ToolError("invalid_tool_schema")
+    return current
+
+
+def _check_schema(value, schema, depth=0, root=None):
+    """Validate a useful local JSON-Schema subset without third-party dependencies."""
+    if depth > 24 or not isinstance(schema, dict):
+        raise ToolError("invalid_tool_schema")
+    if root is None:
+        root = schema
+
+    if "$ref" in schema:
+        target = _resolve_schema_ref(root, schema["$ref"])
+        _check_schema(value, target, depth + 1, root)
+        schema = {key: item for key, item in schema.items() if key != "$ref"}
+
+    for branch in schema.get("allOf", []):
+        _check_schema(value, branch, depth + 1, root)
+    for keyword, exact in (("anyOf", False), ("oneOf", True)):
+        if keyword in schema:
+            branches = schema[keyword]
+            if not isinstance(branches, list) or not branches:
+                raise ToolError("invalid_tool_schema")
+            passed = 0
+            for branch in branches:
+                try:
+                    _check_schema(value, branch, depth + 1, root)
+                    passed += 1
+                except ToolError as exc:
+                    if exc.code == "invalid_tool_schema":
+                        raise
+            if (passed != 1 if exact else passed < 1):
+                raise ToolError("invalid_arguments")
+    if "not" in schema:
+        try:
+            _check_schema(value, schema["not"], depth + 1, root)
+        except ToolError as exc:
+            if exc.code == "invalid_tool_schema":
+                raise
+        else:
+            raise ToolError("invalid_arguments")
+
     matches = {
-        "object": lambda v: isinstance(v, dict),
-        "array": lambda v: isinstance(v, list),
-        "string": lambda v: isinstance(v, str),
-        "integer": lambda v: type(v) is int,
-        "number": lambda v: type(v) in (int, float) and math.isfinite(v),
-        "boolean": lambda v: type(v) is bool,
-        "null": lambda v: v is None,
+        "object": lambda item: isinstance(item, dict),
+        "array": lambda item: isinstance(item, list),
+        "string": lambda item: isinstance(item, str),
+        "integer": lambda item: type(item) is int,
+        "number": lambda item: type(item) in (int, float) and _finite(item),
+        "boolean": lambda item: type(item) is bool,
+        "null": lambda item: item is None,
     }
-    if kind is not None and (kind not in matches or not matches[kind](value)):
+    kind = schema.get("type")
+    if isinstance(kind, list):
+        if not kind or not any(name in matches and matches[name](value) for name in kind):
+            raise ToolError("invalid_arguments")
+    elif kind is not None:
+        if not isinstance(kind, str) or kind not in matches or not matches[kind](value):
+            raise ToolError("invalid_arguments")
+
+    if "const" in schema and value != schema["const"]:
         raise ToolError("invalid_arguments")
-    if "enum" in schema and value not in schema["enum"]:
-        raise ToolError("invalid_arguments")
+    if "enum" in schema:
+        if not isinstance(schema["enum"], list) or value not in schema["enum"]:
+            raise ToolError("invalid_arguments")
+
     if isinstance(value, dict):
         properties = schema.get("properties", {})
         required = schema.get("required", [])
+        patterns = schema.get("patternProperties", {})
         additional = schema.get("additionalProperties", True)
-        if not isinstance(properties, dict) or not isinstance(required, list):
+        if not isinstance(properties, dict) or not isinstance(patterns, dict):
             raise ToolError("invalid_tool_schema")
-        if any(not isinstance(key, str) for key in required) or any(key not in value for key in required):
+        if not isinstance(required, list) or any(not isinstance(key, str) for key in required):
+            raise ToolError("invalid_tool_schema")
+        if any(key not in value for key in required):
+            raise ToolError("invalid_arguments")
+        if len(value) < schema.get("minProperties", 0) or len(value) > schema.get("maxProperties", 10000):
             raise ToolError("invalid_arguments")
         for key, item in value.items():
             if key in properties:
-                _check_schema(item, properties[key], depth + 1)
-            elif additional is False:
-                raise ToolError("invalid_arguments")
-            elif isinstance(additional, dict):
-                _check_schema(item, additional, depth + 1)
+                _check_schema(item, properties[key], depth + 1, root)
+                continue
+            matched = False
+            for pattern, subschema in patterns.items():
+                try:
+                    applies = re.search(pattern, key) is not None
+                except (TypeError, re.error):
+                    raise ToolError("invalid_tool_schema") from None
+                if applies:
+                    _check_schema(item, subschema, depth + 1, root)
+                    matched = True
+            if not matched:
+                if additional is False:
+                    raise ToolError("invalid_arguments")
+                if isinstance(additional, dict):
+                    _check_schema(item, additional, depth + 1, root)
+                elif additional is not True:
+                    raise ToolError("invalid_tool_schema")
+
     if isinstance(value, list):
         if len(value) < schema.get("minItems", 0) or len(value) > schema.get("maxItems", 10000):
             raise ToolError("invalid_arguments")
+        if schema.get("uniqueItems") is True:
+            try:
+                encoded = [encode(item) for item in value]
+            except (TypeError, ValueError):
+                raise ToolError("invalid_arguments") from None
+            if len(set(encoded)) != len(encoded):
+                raise ToolError("invalid_arguments")
         if "items" in schema:
             for item in value:
-                _check_schema(item, schema["items"], depth + 1)
+                _check_schema(item, schema["items"], depth + 1, root)
+
     if isinstance(value, str):
         if len(value) < schema.get("minLength", 0) or len(value) > schema.get("maxLength", 1000000):
             raise ToolError("invalid_arguments")
-        pattern = schema.get("pattern")
-        if pattern is not None and (not isinstance(pattern, str) or not re.search(pattern, value)):
-            raise ToolError("invalid_arguments")
+        if "pattern" in schema:
+            try:
+                if re.search(schema["pattern"], value) is None:
+                    raise ToolError("invalid_arguments")
+            except (TypeError, re.error):
+                raise ToolError("invalid_tool_schema") from None
+
     if type(value) in (int, float):
-        if not math.isfinite(value):
+        if not _finite(value):
             raise ToolError("invalid_arguments")
         if value < schema.get("minimum", -math.inf) or value > schema.get("maximum", math.inf):
             raise ToolError("invalid_arguments")
+        if "exclusiveMinimum" in schema and value <= schema["exclusiveMinimum"]:
+            raise ToolError("invalid_arguments")
+        if "exclusiveMaximum" in schema and value >= schema["exclusiveMaximum"]:
+            raise ToolError("invalid_arguments")
+        if "multipleOf" in schema:
+            multiple = schema["multipleOf"]
+            if type(multiple) not in (int, float) or multiple <= 0:
+                raise ToolError("invalid_tool_schema")
+            quotient = value / multiple
+            if not math.isclose(quotient, round(quotient), rel_tol=1e-9, abs_tol=1e-9):
+                raise ToolError("invalid_arguments")
+
+
+def _finite(value):
+    try:
+        return math.isfinite(value)
+    except (OverflowError, TypeError, ValueError):
+        return False
 
 
 class Registry:
