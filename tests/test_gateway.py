@@ -291,7 +291,13 @@ class GitTest(unittest.TestCase):
                     self.assertEqual(call("deny"+str(i),"git.read",{"sha":sha,"path":path}),{"error":"path_denied"})
                 git("add","README.md")
                 git("commit","-m","new head")
+                new_sha=call("head2","git.head",{})["result"]["sha"]
                 self.assertEqual(call("old","git.read",{"sha":sha,"path":"README.md"}),{"error":"base_changed"})
+                history = call("log","git.log",{"sha":new_sha})
+                self.assertEqual(len(history["result"]["commits"]), 2)
+                diff = call("diff","git.diff",{"sha":new_sha,"base":sha,"path":"README.md"})
+                self.assertIn("-committed", diff["result"]["diff"])
+                self.assertIn("+dirty", diff["result"]["diff"])
             finally:
                 gw.close()
 
