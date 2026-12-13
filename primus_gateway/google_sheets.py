@@ -18,6 +18,7 @@ COMPACT_CHUNK_SIZE = 24000  # At most 48,000 UTF-16 code units per cell.
 MAX_RESPONSE = 1_000_000
 MAX_ROWS = 4000
 MAX_REQUEST = 48000
+IDLE_AUDIT_SECONDS = 30
 
 
 def spreadsheet_id(value):
@@ -147,36 +148,84 @@ def responses_from(values):
 
 
 class SheetsTransport:
-    def __init__(self, session, spreadsheet, *, compact=False, report=None):
+    def __init__(self, session, spreadsheet, *, compact=False, report=None, idle_fast=False):
         self.session = session
         self.compact = compact
         self.report = report
         self.last_stats = None
+        self.idle_fast = idle_fast
+        self._idle_signature = None
+        self._last_full = None
+        self._idle_stats = None
         self.id = spreadsheet_id(spreadsheet)
         self.url = "https://sheets.googleapis.com/v4/spreadsheets/" + self.id
 
-    def snapshot(self):
+    def _read_ranges(self, *names):
         response = self.session.get(
             self.url + "/values:batchGet",
-            params=[("ranges", "Requests!A1:D"), ("ranges", "Responses!A1:G"),
-                    ("valueRenderOption", "FORMULA")],
+            params=[("ranges", name) for name in names] + [("valueRenderOption", "FORMULA")],
             timeout=30,
         )
         response.raise_for_status()
         ranges = response.json().get("valueRanges", [])
-        if len(ranges) != 2:
+        if len(ranges) != len(names):
             raise ValueError("mailbox sheets missing")
-        requests = requests_from(ranges[0].get("values", []))
-        responses = responses_from(ranges[1].get("values", []))
+        return [item.get("values", []) for item in ranges]
+
+    @staticmethod
+    def _signature(request_rows, response_ids, response_meta):
+        # Metadata is a change detector, not a proof of response integrity.
+        return digest(canonical([request_rows, response_ids, response_meta]))
+
+    def _forget_idle(self):
+        self._idle_signature = None
+        self._idle_stats = None
+
+    def snapshot(self):
+        # Always a complete validated read for callers (preparation, migration).
+        self._forget_idle()
+        request_rows, response_rows_raw = self._read_ranges("Requests!A1:D", "Responses!A1:G")
+        requests = requests_from(request_rows)
+        responses = responses_from(response_rows_raw)
         for rid, raw in requests.items():
             if rid in responses and responses[rid][0] != digest(raw):
                 raise ValueError("completed request was modified")
-        return requests, responses, len(ranges[1].get("values", [])) - 1
+        count = len(response_rows_raw) - 1
+        self._last_full = time.monotonic()
+        if self.idle_fast and not (set(requests) - set(responses)):
+            # Sheets trims empty trailing cells and rows in each returned range.
+            ids = [row[:1] for row in response_rows_raw]
+            meta = [row[2:] for row in response_rows_raw]
+            for values in (ids, meta):
+                while values and not any(cell != "" for cell in values[-1]):
+                    values.pop()
+            self._idle_signature = self._signature(request_rows, ids, meta)
+            self._idle_stats = {"requests": len(requests), "pending": 0,
+                                "response_rows": count, "max_rows": MAX_ROWS}
+        return requests, responses, count
+
+    def _unchanged_idle(self):
+        if (not self.idle_fast or self._idle_signature is None or self._last_full is None
+                or time.monotonic() - self._last_full >= IDLE_AUDIT_SECONDS):
+            return False
+        # Avoid downloading historical Result cells during idle cycles only.
+        # A new request, metadata change or periodic deadline forces a full
+        # snapshot BEFORE execution. Never use cached response data to act.
+        try:
+            rows, ids, meta = self._read_ranges("Requests!A1:D", "Responses!A1:A", "Responses!C1:G")
+            same = self._signature(rows, ids, meta) == self._idle_signature
+        except Exception:
+            self._forget_idle()
+            raise
+        if not same:
+            self._forget_idle()
+        return same
 
     def append(self, sheet, rows):
         if sheet not in ("Requests", "Responses"):
             raise ValueError("unsupported mailbox sheet")
         width = "D" if sheet == "Requests" else "G"
+        self._forget_idle()
         response = self.session.post(
             self.url + "/values/" + sheet + "!A1:" + width + ":append",
             params={"valueInputOption": "RAW", "insertDataOption": "INSERT_ROWS"},
@@ -188,13 +237,16 @@ class SheetsTransport:
         if type(limit) is not int or not 1 <= limit <= 4:
             raise ValueError("invalid poll limit")
         started = time.monotonic()
+        if self._unchanged_idle():
+            self.last_stats = dict(self._idle_stats, read_mode="metadata")
+            return 0
         requests, responses, existing_rows = self.snapshot()
         read_ms = round((time.monotonic() - started) * 1000)
         size = COMPACT_CHUNK_SIZE if self.compact else CHUNK_SIZE
         count = 0
         pending = len(set(requests) - set(responses))
         self.last_stats = {"requests": len(requests), "pending": pending,
-                           "response_rows": existing_rows, "max_rows": MAX_ROWS}
+                           "response_rows": existing_rows, "max_rows": MAX_ROWS, "read_mode": "full"}
         for rid, raw in requests.items():
             if rid in responses:
                 continue
