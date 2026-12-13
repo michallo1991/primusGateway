@@ -14,6 +14,7 @@ DIGEST = re.compile(r"[a-f0-9]{64}")
 REQUEST_HEADER = ["ID", "Operation", "Arguments", "Status"]
 RESPONSE_HEADER = ["ID", "Result", "Status", "Part", "Parts", "SHA256", "RequestSHA256"]
 CHUNK_SIZE = 12000
+COMPACT_CHUNK_SIZE = 24000  # At most 48,000 UTF-16 code units per cell.
 MAX_RESPONSE = 1_000_000
 MAX_ROWS = 4000
 MAX_REQUEST = 48000
@@ -84,16 +85,29 @@ def requests_from(values):
     return requests
 
 
-def response_rows(rid, raw, result):
+def response_rows(rid, raw, result, *, compact=False):
     if not isinstance(result, dict):
         raise ValueError("RPC handler must return an object")
+    size = COMPACT_CHUNK_SIZE if compact else CHUNK_SIZE
     payload = canonical(result)
+    if compact:
+        # Keep request encoding and request hashes unchanged. Only the wire
+        # representation of the reply changes; old ASCII replies remain valid.
+        candidate = json.dumps(result, ensure_ascii=False, sort_keys=True,
+                               separators=(",", ":"), allow_nan=False)
+        try:
+            candidate.encode("utf-8")
+        except UnicodeEncodeError:
+            pass  # Preserve escaped lone surrogates rather than sending invalid UTF-8.
+        else:
+            payload = candidate
     if len(payload) > MAX_RESPONSE:
         payload = canonical({"error": "transport_response_too_large"})
         result = {"error": "transport_response_too_large"}
-    chunks = [payload[i:i + CHUNK_SIZE] for i in range(0, len(payload), CHUNK_SIZE)]
+    chunks = [payload[i:i + size] for i in range(0, len(payload), size)]
     status = "ERROR" if "error" in result else "DONE"
-    return [[rid, chunk, status, i + 1, len(chunks), digest(payload), digest(raw)]
+    checksum, request_hash = digest(payload), digest(raw)
+    return [[rid, chunk, status, i + 1, len(chunks), checksum, request_hash]
             for i, chunk in enumerate(chunks)]
 
 
@@ -101,7 +115,7 @@ def responses_from(values):
     groups = {}
     for rid, chunk, status, part, total, checksum, request_hash in _rows(values, RESPONSE_HEADER):
         if (not isinstance(rid, str) or not ID.fullmatch(rid)
-                or not isinstance(chunk, str) or not 1 <= len(chunk) <= CHUNK_SIZE
+                or not isinstance(chunk, str) or not 1 <= len(chunk) <= COMPACT_CHUNK_SIZE
                 or status not in ("DONE", "ERROR")
                 or type(part) not in (int, float) or type(total) not in (int, float)
                 or int(part) != part or int(total) != total
@@ -133,8 +147,10 @@ def responses_from(values):
 
 
 class SheetsTransport:
-    def __init__(self, session, spreadsheet):
+    def __init__(self, session, spreadsheet, *, compact=False, report=None):
         self.session = session
+        self.compact = compact
+        self.report = report
         self.id = spreadsheet_id(spreadsheet)
         self.url = "https://sheets.googleapis.com/v4/spreadsheets/" + self.id
 
@@ -170,18 +186,29 @@ class SheetsTransport:
     def poll(self, gateway, *, limit=1):
         if type(limit) is not int or not 1 <= limit <= 4:
             raise ValueError("invalid poll limit")
+        started = time.monotonic()
         requests, responses, existing_rows = self.snapshot()
+        read_ms = round((time.monotonic() - started) * 1000)
+        size = COMPACT_CHUNK_SIZE if self.compact else CHUNK_SIZE
         count = 0
         for rid, raw in requests.items():
             if rid in responses:
                 continue
             # No execution if there is not room even for a maximum-sized reply.
-            if existing_rows + (MAX_RESPONSE + CHUNK_SIZE - 1) // CHUNK_SIZE > MAX_ROWS:
+            if existing_rows + (MAX_RESPONSE + size - 1) // size > MAX_ROWS:
                 raise ValueError("mailbox full; rotate before executing new requests")
-            rows = response_rows(rid, raw, gateway.handle(rid, raw))
+            rpc_started = time.monotonic()
+            rows = response_rows(rid, raw, gateway.handle(rid, raw), compact=self.compact)
+            rpc_ms = round((time.monotonic() - rpc_started) * 1000)
             # On an ambiguous append, the next poll re-reads both tabs.
             # The durable handler must replay the same result for the same ID.
+            write_started = time.monotonic()
             self.append("Responses", rows)
+            write_ms = round((time.monotonic() - write_started) * 1000)
+            if self.report:
+                self.report(f"Sheets | {rid} | {rows[0][2]} | parts={len(rows)} | "
+                            f"chars={sum(len(row[1]) for row in rows)} | "
+                            f"read={read_ms}ms rpc={rpc_ms}ms write={write_ms}ms")
             existing_rows += len(rows)
             count += 1
             if count >= limit:
