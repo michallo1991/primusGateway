@@ -27,6 +27,8 @@ def get_credentials(*, service_account=None, oauth_client=None, token_file=None)
     """Load a service account or perform/reuse installed-app OAuth consent."""
     if bool(service_account) == bool(oauth_client):
         raise ValueError("choose exactly one Google authentication method")
+    if oauth_client and not token_file:
+        raise ValueError("OAuth requires a token cache path")
     try:
         from google.oauth2.service_account import Credentials as ServiceCredentials
     except ImportError:
