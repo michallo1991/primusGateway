@@ -55,7 +55,7 @@ def _check_schema(value, schema, depth=0):
     if isinstance(value, dict):
         properties = schema.get("properties", {})
         required = schema.get("required", [])
-        additional = schema.get("additionalProperties", False)
+        additional = schema.get("additionalProperties", True)
         if not isinstance(properties, dict) or not isinstance(required, list):
             raise ToolError("invalid_tool_schema")
         if any(not isinstance(key, str) for key in required) or any(key not in value for key in required):
