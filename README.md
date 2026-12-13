@@ -29,7 +29,7 @@ eight read-only calls). The Git adapter exposes git.head, git.tree,
 git.read and git.search. All reads are from the current committed HEAD;
 working-tree changes, history, remotes, credentials and Git write
 operations are not exposed. Search is bounded to 500 files / 20 MB per
-request and returns at most 20 matches per page.
+request and returns at most 8 matches per page.
 
 ## MCP stdio adapter (experimental)
 
