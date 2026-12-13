@@ -47,11 +47,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-      - name: Install non-editable package and Google dependencies
-        run: python -m pip install ".[docs]"
+      - name: Install non-editable package and optional dependencies
+        run: python -m pip install ".[docs,auth]"
       - name: Test installed imports outside the repository
         working-directory: ${{ runner.temp }}
         run: python -I -c "from google.auth.transport.requests import AuthorizedSession; from primus_gateway.google_sheets import SheetsTransport, create_mailbox, spreadsheet_id; print('Installed Sheets imports OK')"
       - name: Test installed desktop imports
         working-directory: ${{ runner.temp }}
         run: python -I -c "import tkinter; from primus_gateway.desktop import main; print('Desktop imports OK')"
+      - name: Windows Credential Locker disposable roundtrip
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -I -c "from primus_gateway.mcp_secrets import CredentialStore; s=CredentialStore(); u='https://example.test/mcp'; r=s.create('ci-test',u,'disposable-ci-token'); assert s.get('ci-test',u,r)=='disposable-ci-token'; s.delete('ci-test',u,r); print('Credential Locker roundtrip OK')"
