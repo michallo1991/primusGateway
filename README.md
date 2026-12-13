@@ -79,20 +79,21 @@ editor can also forge responses; this is a trusted mailbox, not an
 authenticated model channel. The local journal contains private results.
 Do not expose secrets even if committed; filename exclusions are not a
 secret scanner. Use a dedicated checkout and narrow allowlist. Local
-plugin code is trusted Python code, not sandboxed. The initial registry
-only exposes explicitly enabled read-only tools. No Git writes, shell tool or remote Git operations. MCP server execution
-must be explicitly configured by the local operator; the configured server
-itself is trusted code and is not sandboxed.
-No automatic cleanup/rotation of the document or journal yet.
+plugin code is trusted Python code, not sandboxed. The registry only
+exposes explicitly enabled read-only tools. No Git writes, shell tool or
+remote Git operations. MCP server execution must be explicitly configured
+by the local operator; the configured server itself is trusted code and
+is not sandboxed. No automatic cleanup/rotation of the document or
+journal yet.
 
 ## Plugin contract
 
 Create a local Python adapter with register(registry) and call
 registry.add(name, handler, description, schema, enabled=True,
-read_only=True). The handler receives a dictionary and must validate all
-arguments. Raise ToolError with a non-sensitive error code. JSON schemas
-are discovery metadata, not automatic validation in this prototype.
-See git_plugin.py for the reference adapter.
+read_only=True). The gateway validates a bounded JSON Schema subset
+(object, required, properties, additionalProperties, primitive types,
+enum and basic bounds); plugin handlers must still validate domain rules.
+Raise ToolError with a non-sensitive error code. See git_plugin.py.
 
 ## Tests
 
@@ -101,9 +102,9 @@ python -m unittest discover -s tests -v
 ```
 
 Planned: user OAuth, automated mailbox rotation, config profiles,
-policy-bound local approvals, an MCP client, GUI, and only then a separate
-Primus campaign adapter. Keep the existing campaign gateway and its
-journal untouched until migration tests pass.
+policy-bound local approvals, richer MCP compatibility, GUI, and only
+then a separate Primus campaign adapter. Keep the existing campaign
+gateway and its journal untouched until migration tests pass.
 
 ## Development
 
