@@ -1,12 +1,14 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
 from primus_gateway.core import Gateway, Registry, encode
 from primus_gateway.git_plugin import GitPlugin
 from primus_gateway.google_docs import poll, document_id
+from primus_gateway.mcp import MCPStdioClient
 
 
 class CoreTest(unittest.TestCase):
@@ -98,6 +100,50 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(session.payload["writeControl"],{"requiredRevisionId":"r1"})
         self.assertIn("RESPONSE-p:",session.payload["requests"][0]["insertText"]["text"])
         self.assertEqual(document_id("https://docs.google.com/document/d/abc/edit"),"abc")
+
+
+class MCPTest(unittest.TestCase):
+    def test_stdio_discovery_and_read_only_filter(self):
+        script = r"""
+import json, sys
+for line in sys.stdin:
+    message = json.loads(line)
+    method = message.get("method")
+    result = None
+    if method == "initialize":
+        result = {"protocolVersion": "2025-03-26", "capabilities": {"tools": {}},
+                  "serverInfo": {"name": "fake", "version": "1"}}
+    elif method == "tools/list":
+        schema = {"type": "object", "properties": {"name": {"type": "string"}},
+                  "required": ["name"], "additionalProperties": False}
+        result = {"tools": [
+            {"name": "read_info", "description": "Read a test value",
+             "inputSchema": schema, "annotations": {"readOnlyHint": True}},
+            {"name": "write_data", "description": "Write data",
+             "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": False}}
+        ]}
+    elif method == "tools/call":
+        args = message["params"]["arguments"]
+        result = {"content": [{"type": "text", "text": "ok"}],
+                  "structuredContent": {"greeting": "hello " + args["name"]}}
+    if "id" in message:
+        print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
+"""
+        client = MCPStdioClient([sys.executable, "-u", "-c", script], name="test").start()
+        try:
+            registry = Registry()
+            client.register(registry)
+            self.assertEqual(registry.call("tools.list", {})["tools"], ["mcp_test.read_info"])
+            gw = Gateway(registry, ":memory:", "mcp")
+            try:
+                raw = encode({"op": "tools.call", "args": {
+                    "tool": "mcp_test.read_info", "arguments": {"name": "Primus"}}})
+                self.assertEqual(gw.handle("call", raw),
+                                 {"result": {"greeting": "hello Primus"}})
+            finally:
+                gw.close()
+        finally:
+            client.close()
 
 
 class GitTest(unittest.TestCase):
