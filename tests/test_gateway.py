@@ -29,6 +29,8 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(gw.handle("a",'{"op":"system.ping"}'), {"error":"request_id_conflict"})
         raw = encode({"op":"tools.call","args":{"tool":"demo.write","arguments":{}}})
         self.assertEqual(gw.handle("b",raw), {"error":"tool_unavailable"})
+        description = gw.handle("describe", encode({"op": "tools.describe", "args": {"tool": "demo.echo"}}))
+        self.assertEqual(description["result"]["name"], "demo.echo")
 
     def test_duplicate_and_invalid(self):
         self.assertEqual(self.gateway.handle("a",'{"op":"system.ping","op":"tools.list"}'), {"error":"invalid_request"})
@@ -68,6 +70,17 @@ class CoreTest(unittest.TestCase):
                 finally:
                     gw.close()
             self.assertEqual(len(self.calls), 1)
+
+    def test_reserved_request_is_not_replayed_after_uncertain_crash(self):
+        import hashlib
+        raw = encode({"op": "system.ping"})
+        digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        with self.gateway.db:
+            self.gateway.db.execute(
+                "INSERT INTO rpc VALUES (?,?,?,NULL)",
+                (self.gateway.channel, "uncertain", digest),
+            )
+        self.assertEqual(self.gateway.handle("uncertain", raw), {"error": "outcome_unknown"})
 
     def test_docs_transport(self):
         class Response:
@@ -112,6 +125,8 @@ class GitTest(unittest.TestCase):
                 sha=call("head","git.head",{})["result"]["sha"]
                 self.assertEqual(call("tree","git.tree",{"sha":sha})["result"]["paths"],["README.md"])
                 self.assertEqual(call("read","git.read",{"sha":sha,"path":"README.md"})["result"]["text"],"committed")
+                search = call("search","git.search",{"sha":sha,"query":"COMMIT"})
+                self.assertEqual(search["result"]["matches"][0]["text"], "committed")
                 for i,path in enumerate(["secret.txt","private.pem","../README.md",".git/config"]):
                     self.assertEqual(call("deny"+str(i),"git.read",{"sha":sha,"path":path}),{"error":"path_denied"})
                 git("add","README.md")
