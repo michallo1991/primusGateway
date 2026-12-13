@@ -26,10 +26,11 @@ files, not wildcards. Git must be trusted and available on PATH.
 The built-in protocol provides system.ping, system.capabilities,
 tools.list, tools.describe, tools.call and bounded tools.batch (up to
 eight read-only calls). The Git adapter exposes git.head, git.tree,
-git.read and git.search. All reads are from the current committed HEAD;
-working-tree changes, history, remotes, credentials and Git write
-operations are not exposed. Search is bounded to 500 files / 20 MB per
-request and returns at most 8 matches per page.
+git.read, git.search, git.log and git.diff. Reads and history are tied
+to the current committed HEAD; working-tree changes, remotes, credentials
+and Git write operations are not exposed. Search is bounded to 500 files
+/ 20 MB per request and returns at most 8 matches per page. Diffs are
+restricted to allowlisted paths and an ancestor of the current commit.
 
 ## MCP stdio adapter (experimental)
 
