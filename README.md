@@ -57,18 +57,25 @@ installation.
 ## Google Docs (experimental)
 
 Install with `python -m pip install -e ".[docs]"` in your virtual environment.
-Enable the Google Docs API in a Google Cloud project, create a dedicated
-service account without project roles, keep its key outside all repos
-(with file permissions restricted to the owner, e.g. chmod 600 on Linux/macOS),
-and give it editor access to a fresh private Google document. Run:
+Enable the Google Docs API in a Google Cloud project and create an OAuth
+client of type **Desktop app**. Configure the consent screen and add your
+Google account as a test user if the app is not verified. Download the
+client JSON outside your repositories, then run:
 
 ```powershell
-.\.venv\Scripts\python.exe -m primus_gateway --repo C:\Projects\Example --allow README.md --document DOCUMENT_ID --key C:\Private\service-account.json
+.\.venv\Scripts\python.exe -m primus_gateway --repo C:\Projects\Example --allow README.md --document DOCUMENT_ID --oauth-client C:\Private\oauth-client.json
 ```
 
+The first run opens a browser for consent; the refresh token is cached in
+`~/.universal-gateway/token.json` (or `--token-file`) with restricted
+permissions. Later runs reuse it. As an alternative, a dedicated Google
+service account can be used with `--key C:\Private\service-account.json`;
+keep that key outside all repos and restrict it to owner-only access
+(e.g. chmod 600 on Linux/macOS). Give the user or service account editor
+access to a fresh private Google document.
+
 Use the instructions in GEM.md with the document link in a Gemini chat/Gem
-that can read and append Google Docs. The prototype uses service-account
-auth; simplified OAuth onboarding is planned. Stop with Ctrl+C.
+that can read and append Google Docs. Stop with Ctrl+C.
 Use a fresh private document for each repository or permission change.
 Do not run multiple workers against one document. Polling retries
 revision/network conflicts using a durable response journal. Mailboxes are
