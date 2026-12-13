@@ -306,7 +306,10 @@ class SheetsTransport:
                 delay = min(delay * 2, 60)
             if once:
                 return
-            time.sleep(delay)
+            for _ in range(delay):
+                if stop is not None and stop():
+                    return
+                time.sleep(1)
 
 
 def create_mailbox(session, title):
