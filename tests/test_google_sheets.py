@@ -119,6 +119,9 @@ class SheetsTest(unittest.TestCase):
         self.assertIn("parts=1", messages[0])
         self.assertIn("rpc=", messages[0])
         self.assertIn("write=", messages[0])
+        self.assertEqual(transport.last_stats["pending"], 0)
+        self.assertEqual(transport.last_stats["response_rows"], 1)
+        self.assertEqual(transport.last_stats["requests"], 1)
         self.assertEqual(transport.poll(self.gateway), 0)
         self.assertEqual(len(messages), 1)
 
