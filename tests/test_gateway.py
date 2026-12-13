@@ -9,6 +9,7 @@ from primus_gateway.core import Gateway, Registry, encode
 from primus_gateway.git_plugin import GitPlugin
 from primus_gateway.google_docs import poll, document_id
 from primus_gateway.mcp import MCPStdioClient
+from primus_gateway.plugins import load_plugins
 
 
 class CoreTest(unittest.TestCase):
@@ -125,6 +126,24 @@ class CoreTest(unittest.TestCase):
         self.assertIn("RESPONSE-p:",session.payload["requests"][0]["insertText"]["text"])
         self.assertEqual(document_id("https://docs.google.com/document/d/abc/edit"),"abc")
 
+
+class PluginTest(unittest.TestCase):
+    def test_only_explicitly_selected_entry_points_are_loaded(self):
+        calls = []
+        class EntryPoint:
+            name = "sample"
+            def load(self):
+                calls.append("loaded")
+                return lambda registry: registry.add(
+                    "sample.echo", lambda args: {"ok": True}, "sample tool", {},
+                    enabled=True, read_only=True)
+        registry = Registry()
+        load_plugins(registry, ["sample"], available={"sample": EntryPoint()})
+        self.assertEqual(calls, ["loaded"])
+        self.assertEqual(registry.call("tools.list", {})["tools"], ["sample.echo"])
+        with self.assertRaises(ValueError):
+            load_plugins(registry, ["missing"], available={})
+        self.assertEqual(calls, ["loaded"])
 
 class MCPTest(unittest.TestCase):
     def test_stdio_discovery_and_read_only_filter(self):
