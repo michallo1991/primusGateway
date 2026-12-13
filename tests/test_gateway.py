@@ -28,7 +28,8 @@ class CoreTest(unittest.TestCase):
 
     def test_discovery_permissions_replay(self):
         gw = self.gateway
-        self.assertEqual(gw.handle("list", '{"op":"tools.list"}'), {"result":{"tools":["demo.echo"]}})
+        self.assertEqual(gw.handle("list", '{"op":"tools.list"}'),
+                         {"result":{"tools":["demo.echo"], "total":1, "next":None}})
         raw = encode({"op":"tools.call","args":{"tool":"demo.echo","arguments":{"value":1}}})
         self.assertEqual(gw.handle("a",raw), gw.handle("a",raw))
         self.assertEqual(len(self.calls),1)
