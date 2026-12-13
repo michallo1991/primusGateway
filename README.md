@@ -241,8 +241,7 @@ installation are enabled. The native window itself needs a manual GUI test.
 ## Per-tool permission policy (experimental)
 
 In addition to selecting plugins and Git paths, restrict individual tool
-names with an explicit JSON object. The desktop has a **Tool policy** tab.
-For example:
+names with an explicit JSON object. The desktop has a **Tool policy** tab with a local inventory and permission selector. The stored JSON format (also accepted by the CLI) is, for example:
 
 ```json
 {"git.head":"allow","git.read":"ask","git.search":"deny"}
@@ -256,8 +255,7 @@ For example:
 - **deny** (including unlisted names): hide the tool from discovery and
   reject calls, including calls inside a batch.
 
-A blank desktop policy preserves the existing explicit plugin opt-in
-behavior. An empty object denies every tool. Policies never enable disabled
+Existing profiles without an explicit policy preserve the previous read-only plugin opt-in behavior. New desktop profiles start with an empty explicit policy (deny every tool). The **Legacy access** button restores the old behavior only after confirmation. Policies never enable disabled
 or write-capable tools, nor widen the Git path allowlist. Tool descriptions
 include the effective permission when a policy is configured.
 A denied invocation receives a terminal error; an exact retry with the same
@@ -287,3 +285,34 @@ submit requests; only local approval can authorize an ask invocation.
 No write tools, remote grants, automatic permanent approvals, or background
 approval service have been introduced. Native approval dialog behavior
 still needs a manual desktop test.
+
+### Graphical tool discovery
+
+1. Enter a profile name and configure Git paths, installed plugins and/or
+   a trusted local MCP server. Google credentials and a mailbox are not
+   required for discovery.
+2. Open **Tool policy** and select **Discover tools**. After confirmation,
+   a separate local process starts the configured adapters, lists their
+   registered tools, then exits. The gateway does not authorize Google,
+   create a mailbox, open its RPC journal or invoke registered handlers.
+   Trusted plugin/MCP initialization itself may perform arbitrary actions.
+3. Select an available tool and choose allow, ask or deny, then Apply.
+   The table distinguishes discovered availability, effective permission
+   and saved rules. Unavailable rules remain visible; denying them removes
+   their saved grant. New discoveries never automatically receive a grant
+   under an explicit policy. Refresh discovery after changing adapters;
+   the editor rejects new grants based on an outdated configuration.
+4. Save the profile or create a fresh private Sheets mailbox. Existing
+   mailbox permission bindings cannot be silently changed.
+
+The local CLI also supports `--list-tools-json` for structured inventory,
+using exactly the same adapter options as a worker. It rejects Google
+transport options. The inventory includes registered disabled tools, but
+not MCP tools discarded by the existing read-only/schema filter. It is
+not an assertion that third-party annotations are truthful.
+
+Discovery is bounded by a 150-second subprocess timeout and runs outside
+the UI event loop. Failures do not grant any additional permissions. The
+desktop requires a valid profile name so discovery and execution use the
+same working directory. Native window behavior has not been validated by
+headless tests.
