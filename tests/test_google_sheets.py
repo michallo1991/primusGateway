@@ -98,6 +98,30 @@ class SheetsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             responses_from([RESPONSE_HEADER, *rows, broken])
 
+    def test_compact_unicode_and_legacy_rows_can_coexist(self):
+        raw = canonical({"op": "test", "args": {}})
+        result = {"result": {"text": "ż🙂" * 15000}}
+        legacy = response_rows("legacy", raw, result)
+        compact = response_rows("compact", raw, result, compact=True)
+        self.assertLess(len(compact), len(legacy))
+        self.assertTrue(all(len(row[1].encode("utf-16-le")) // 2 <= 48000
+                            for row in compact))
+        self.assertEqual(legacy[0][6], compact[0][6])
+        decoded = responses_from([RESPONSE_HEADER, *legacy, *compact])
+        self.assertEqual(decoded["legacy"][1], result)
+        self.assertEqual(decoded["compact"][1], result)
+
+    def test_poll_reports_timings(self):
+        messages = []
+        self.session.requests.append(["timer", "system.ping", "{}", "PENDING"])
+        transport = SheetsTransport(self.session, "abc", compact=True, report=messages.append)
+        self.assertEqual(transport.poll(self.gateway), 1)
+        self.assertIn("parts=1", messages[0])
+        self.assertIn("rpc=", messages[0])
+        self.assertIn("write=", messages[0])
+        self.assertEqual(transport.poll(self.gateway), 0)
+        self.assertEqual(len(messages), 1)
+
     def test_conflict_blocks_before_execution(self):
         self.session.requests.extend([
             ["same", "system.ping", "{}", "PENDING"],
