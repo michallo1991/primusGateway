@@ -95,6 +95,19 @@ read_only=True). The gateway validates a bounded JSON Schema subset
 enum and basic bounds); plugin handlers must still validate domain rules.
 Raise ToolError with a non-sensitive error code. See git_plugin.py.
 
+Third-party plugins can register a Python package entry point:
+
+```toml
+[project.entry-points."primus_gateway.plugins"]
+my_tool = "my_package.gateway_plugin:register"
+```
+
+Install that package in the same Python environment, inspect installed
+plugins with `python -m primus_gateway --list-plugins`, then opt in
+explicitly with `--plugin my_tool`. Plugin imports execute local Python
+code with the gateway user's permissions; only install trusted packages.
+The gateway never loads every installed plugin automatically.
+
 ## Tests
 
 ```powershell
