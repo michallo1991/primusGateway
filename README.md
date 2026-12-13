@@ -23,11 +23,18 @@ Use repeatable --allow for explicit path patterns. Patterns use Python
 fnmatch (asterisks can cross directory separators). Start with specific
 files, not wildcards. Git must be trusted and available on PATH.
 
+The Git adapter exposes git.head, git.tree, git.read and git.search.
+All reads are from the current committed HEAD; working-tree changes,
+history, remotes, credentials and Git write operations are not exposed.
+Search is bounded to 500 files / 20 MB per request and returns at most
+20 matches per page.
+
 ## Google Docs (experimental)
 
 Install with `python -m pip install -e ".[docs]"` in your virtual environment.
 Enable the Google Docs API in a Google Cloud project, create a dedicated
-service account without project roles, keep its key outside all repos,
+service account without project roles, keep its key outside all repos
+(with file permissions restricted to the owner, e.g. chmod 600 on Linux/macOS),
 and give it editor access to a fresh private Google document. Run:
 
 ```powershell
@@ -39,7 +46,9 @@ that can read and append Google Docs. The prototype uses service-account
 auth; simplified OAuth onboarding is planned. Stop with Ctrl+C.
 Use a fresh private document for each repository or permission change.
 Do not run multiple workers against one document. Polling retries
-revision/network conflicts using a durable response journal.
+revision/network conflicts using a durable response journal. Mailboxes are
+limited to 500,000 characters; rotate to a fresh document before reaching
+that limit. The current prototype does not automatically archive Docs.
 
 **Security:** every document editor can issue requests, every reader can
 see the results, and Google retains document version history. A document
@@ -67,7 +76,20 @@ See git_plugin.py for the reference adapter.
 python -m unittest discover -s tests -v
 ```
 
-Planned: OAuth, document rotation, config profiles, automated schema
-validation, policy-bound local approvals, an MCP client, GUI, and only
-then a separate Primus campaign adapter. Keep the existing campaign
-gateway and its journal untouched until migration tests pass.
+Planned: user OAuth, automated mailbox rotation, config profiles,
+policy-bound local approvals, an MCP client, GUI, and only then a separate
+Primus campaign adapter. Keep the existing campaign gateway and its
+journal untouched until migration tests pass.
+
+## Development
+
+The MIT-licensed project is in alpha. CI runs the standard-library test
+suite on Python 3.10–3.12 under Linux and Windows:
+
+```powershell
+python -m compileall -q primus_gateway tests
+python -m unittest discover -s tests -v
+```
+
+See LICENSE for terms. Do not treat this prototype as a hardened remote
+execution service; it deliberately has no inbound network listener.
