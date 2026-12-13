@@ -102,7 +102,8 @@ registry.add(name, handler, description, schema, enabled=True,
 read_only=True). The gateway validates a bounded JSON Schema subset
 (object, required, properties, additionalProperties, primitive types,
 enum and basic bounds); plugin handlers must still validate domain rules.
-Raise ToolError with a non-sensitive error code. See git_plugin.py.
+Raise ToolError with a non-sensitive error code. See git_plugin.py and [PLUGIN_SDK.md](PLUGIN_SDK.md) for a complete
+third-party plugin example and lifecycle contract.
 
 Third-party plugins can register a Python package entry point:
 
