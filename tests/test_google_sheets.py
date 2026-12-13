@@ -164,7 +164,10 @@ class SheetsTest(unittest.TestCase):
         self.session.requests.append(["first", "system.ping", "{}", "PENDING"])
         self.assertEqual(transport.poll(self.gateway), 1)
         self.assertEqual(transport.poll(self.gateway), 0)  # full audit after append
+        full_bytes = transport.last_stats["read_bytes"]
         self.assertEqual(transport.poll(self.gateway), 0)
+        self.assertEqual(transport.last_stats["read_calls"], 1)
+        self.assertLess(transport.last_stats["read_bytes"], full_bytes)
         self.assertEqual(self.session.reads[-1], [
             "Requests!A1:D", "Responses!A1:A", "Responses!C1:G"])
         self.assertEqual(transport.last_stats["read_mode"], "metadata")
