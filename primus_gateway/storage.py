@@ -25,8 +25,10 @@ def ensure_private_directory(directory):
 
 
 def ensure_private_file(path):
-    path = Path(path)
+    path = Path(path).resolve()
     ensure_private_directory(path.parent)
+    if path.exists() and not path.is_file():
+        raise ValueError("private storage target must be a regular file")
     if os.name != "nt" and path.exists():
         os.chmod(path, 0o600)
     return path
