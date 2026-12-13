@@ -33,7 +33,7 @@ request and returns at most 8 matches per page.
 
 ## MCP stdio adapter (experimental)
 
-The gateway can connect to one locally configured MCP server. The server
+The gateway can connect to multiple explicitly configured MCP servers. The server
 command is selected by the computer's owner, never by the model:
 
 ```powershell
@@ -51,7 +51,7 @@ A configured MCP server is arbitrary local code running with the user's
 OS permissions and may perform actions independently of the tools it
 advertises. Only configure servers you trust. The gateway does not launch
 servers based on model-supplied commands. This prototype supports MCP
-stdio tools only, not MCP resources, prompts, HTTP transports or server
+stdio tools only in this adapter, not MCP resources, prompts or server
 installation.
 
 ## Google Docs (experimental)
@@ -212,7 +212,7 @@ file, a private mailbox, and optional Git path allowlist. For a fresh
 OAuth Sheets mailbox leave its ID blank and click Create private Sheets
 mailbox, then Start gateway. Docs requires an existing document.
 Plugin entry points are listed without importing them. Opt in by name.
-MCP supports up to six existing trusted stdio executables with explicit arguments;
+MCP supports up to six configured stdio or Streamable HTTP servers;
 the panel does not install servers or turn read-only annotations into a
 sandbox. No automatic discovery or execution of downloaded tools.
 
@@ -316,9 +316,9 @@ desktop requires a valid profile name so discovery and execution use the
 same working directory. Native window behavior has not been validated by
 headless tests.
 
-### Multiple local MCP servers
+### Multiple MCP servers
 
-Open the **MCP** tab to add, edit or remove up to six stdio servers in a
+Open the **MCP** tab to add, edit or remove up to six stdio or Streamable HTTP servers in a
 profile. Each server has its own executable, arguments and unique label.
 Tools appear under `mcp_<label>.<tool>`. Labels that normalize to the
 same namespace are rejected; ambiguous normalized tool names are not
@@ -337,8 +337,8 @@ with either a top-level `mcpServers` or `servers` object:
 ```
 
 Import only reads a local file, previews compatible entries and asks for
-confirmation. Entries containing nonempty environment settings, URLs,
-headers, custom working directories, disabled flags or other unsupported
+confirmation. Entries containing nonempty environment settings, authentication headers,
+custom working directories, disabled flags or other unsupported
 fields are skipped and reported. Secrets in command arguments are not
 detected or redacted automatically: do not import such arguments. Use
 absolute paths; the desktop starts servers from its profile runtime
@@ -363,6 +363,39 @@ deadline, including notifications, and the startup discovery shares a
 single per-server deadline. These timeouts do not sandbox trusted code
 or guarantee cleanup of descendants independently spawned by that code.
 
-No remote HTTP MCP, automatic environment-secret transfer, server
+No remote MCP authentication, automatic environment-secret transfer, server
 installation, write tools or live changes to a running worker are
 supported by this stage. Native desktop dialogs need a manual GUI test.
+
+### Streamable HTTP MCP (experimental)
+
+In the **MCP** tab choose HTTP as the transport and enter an explicit
+endpoint, for example `http://127.0.0.1:8000/mcp`. For remote devices
+use HTTPS with a normally trusted certificate. Plain HTTP is accepted
+only on literal loopback addresses (127.0.0.1 or ::1); there is no
+insecure TLS bypass. The client does not follow redirects, forward
+Google credentials, use ambient HTTP proxies or cookies, or accept
+credentials/query parameters in endpoint URLs. Configure only trusted
+endpoints. Remote servers receive MCP arguments when tools are called.
+
+CLI: repeat `--mcp-server` with a JSON object such as
+`{"name":"catalog","url":"https://example.com/mcp"}`.
+JSON import accepts entries with explicit type `http` or
+`streamable-http` and a compatible URL, without authentication fields.
+A profile can mix stdio and HTTP servers. Tool policy, namespace
+collision protection and read-only annotations apply equally.
+
+This deliberately implements the handshake-based MCP revision
+2025-03-26 used by the existing stdio adapter, with JSON and POST
+SSE responses, optional session IDs and best-effort session DELETE.
+No legacy GET-based SSE, persistent server-initiated stream, sampling,
+elicitation, OAuth, token headers, automatic session restart or replay
+of a failed call. Incompatible servers fail closed. HTTP reads have
+socket timeouts, response size limits and elapsed-time checks between
+chunks; OS DNS/connection and individual blocking reads can exceed
+the nominal elapsed-time budget. No claim of full MCP conformance.
+Protocol reference:
+https://modelcontextprotocol.io/specification/2025-03-26/basic/transports
+
+The tests use ephemeral loopback HTTP servers. Live remote TLS
+deployments and native desktop dialogs require separate testing.
