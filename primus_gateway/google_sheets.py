@@ -103,11 +103,13 @@ def responses_from(values):
         if (not isinstance(rid, str) or not ID.fullmatch(rid)
                 or not isinstance(chunk, str) or not 1 <= len(chunk) <= CHUNK_SIZE
                 or status not in ("DONE", "ERROR")
-                or type(part) is not int or type(total) is not int
+                or type(part) not in (int, float) or type(total) not in (int, float)
+                or int(part) != part or int(total) != total
                 or not 1 <= part <= total <= (MAX_RESPONSE + CHUNK_SIZE - 1) // CHUNK_SIZE
                 or not isinstance(checksum, str) or not DIGEST.fullmatch(checksum)
                 or not isinstance(request_hash, str) or not DIGEST.fullmatch(request_hash)):
             raise ValueError("invalid response row")
+        part, total = int(part), int(total)
         meta = (status, total, checksum, request_hash)
         current_meta, parts = groups.setdefault(rid, (meta, {}))
         if current_meta != meta or (part in parts and parts[part] != chunk):
@@ -165,7 +167,7 @@ class SheetsTransport:
         )
         response.raise_for_status()
 
-    def poll(self, gateway, *, limit=4):
+    def poll(self, gateway, *, limit=1):
         if type(limit) is not int or not 1 <= limit <= 4:
             raise ValueError("invalid poll limit")
         requests, responses, existing_rows = self.snapshot()
