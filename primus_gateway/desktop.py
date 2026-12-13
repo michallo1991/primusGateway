@@ -8,7 +8,7 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, filedialog, messagebox, simpledialog
 import webbrowser
 
 from .profiles import Profiles, DEFAULT, validate_profile, command_args
@@ -16,6 +16,50 @@ from .plugins import discover_plugins
 from .google_sheets import spreadsheet_id
 from .process_lock import process_lock
 from .tool_inventory import PolicyEditor, adapter_args
+from .mcp_config import combined_servers, validate_servers, import_config
+
+
+class MCPDialog(simpledialog.Dialog):
+    def __init__(self, parent, server):
+        self.server = server
+        super().__init__(parent, "MCP server")
+
+    def body(self, master):
+        ttk.Label(master, text="Server label").pack(anchor="w")
+        self.name = ttk.Entry(master, width=60)
+        self.name.pack(fill="x")
+        self.name.insert(0, self.server["name"])
+        ttk.Label(master, text="Trusted executable (absolute path recommended)").pack(anchor="w", pady=(8, 0))
+        row = ttk.Frame(master)
+        row.pack(fill="x")
+        self.executable = ttk.Entry(row, width=54)
+        self.executable.pack(side="left", fill="x", expand=True)
+        self.executable.insert(0, self.server["command"])
+        ttk.Button(row, text="Browse…", command=self.browse).pack(side="left")
+        ttk.Label(master, text="Arguments — one per line; do not enter secrets").pack(anchor="w", pady=(8, 0))
+        self.arguments = tk.Text(master, height=7, width=64)
+        self.arguments.pack(fill="both", expand=True)
+        self.arguments.insert("1.0", "\n".join(self.server["args"]))
+        return self.name
+
+    def browse(self):
+        value = filedialog.askopenfilename(parent=self)
+        if value:
+            self.executable.delete(0, "end")
+            self.executable.insert(0, value)
+
+    def validate(self):
+        try:
+            self.candidate = validate_servers([dict(
+                name=self.name.get().strip(), command=self.executable.get().strip(),
+                args=self.arguments.get("1.0", "end-1c").splitlines())])[0]
+            return True
+        except ValueError as exc:
+            messagebox.showerror("MCP server", str(exc), parent=self)
+            return False
+
+    def apply(self):
+        self.result = self.candidate
 
 
 class Panel:
@@ -25,6 +69,8 @@ class Panel:
         self.running = False
         self.scanning = False
         self.policy_editor = PolicyEditor({})
+        self.mcp_primary = None
+        self.mcp_extras = []
         self.stop_file = None
         self.closing = False
         self.current = None
@@ -54,10 +100,11 @@ class Panel:
         general = ttk.Frame(tabs, padding=12)
         tools = ttk.Frame(tabs, padding=12)
         policy_tab = ttk.Frame(tabs, padding=12)
+        mcp_tab = ttk.Frame(tabs, padding=12)
         advanced = ttk.Frame(tabs, padding=12)
         diagnostic = ttk.Frame(tabs, padding=12)
         for tab, label in [(general, "Connection"), (tools, "Tools & permissions"),
-                           (policy_tab, "Tool policy"), (advanced, "Advanced"), (diagnostic, "Log")]:
+                           (mcp_tab, "MCP"), (policy_tab, "Tool policy"), (advanced, "Advanced"), (diagnostic, "Log")]:
             tabs.add(tab, text=label)
         self.tabs, self.diagnostic = tabs, diagnostic
         self.editors = []
@@ -112,9 +159,26 @@ class Panel:
                   "New tools are denied in explicit mode. Write tools stay blocked. "
                   "Changing permissions requires a new profile and private mailbox.",
                   wraplength=680).pack(anchor="w", pady=4)
-        self.field(advanced, "MCP executable (optional, trusted code)", "mcp_command", browse="file")
-        self.field(advanced, "MCP server label", "mcp_name")
-        self.mcp_args = self.lines(advanced, "MCP arguments — one argument per line", height=4)
+        ttk.Label(mcp_tab, text="Local MCP servers (stdio)", font=("TkDefaultFont", 14, "bold")).pack(anchor="w")
+        ttk.Label(mcp_tab, text="Add trusted executables or import a compatible JSON configuration. "
+                  "Import does not run servers. Up to six per profile. No secrets in command arguments.",
+                  wraplength=680).pack(anchor="w", pady=6)
+        self.mcp_tree = ttk.Treeview(mcp_tab, columns=("command",), show="tree headings", selectmode="browse", height=8)
+        self.mcp_tree.heading("#0", text="Server")
+        self.mcp_tree.heading("command", text="Executable")
+        self.mcp_tree.column("#0", width=150)
+        self.mcp_tree.column("command", width=480)
+        self.mcp_tree.pack(fill="both", expand=True, pady=4)
+        mcp_buttons = ttk.Frame(mcp_tab)
+        mcp_buttons.pack(fill="x", pady=5)
+        for label, callback in [("Add", self.add_mcp), ("Edit", self.edit_mcp),
+                                ("Remove", self.remove_mcp), ("Import JSON…", self.import_mcp)]:
+            button = ttk.Button(mcp_buttons, text=label, command=callback)
+            button.pack(side="left", padx=3)
+            self.editors.append((button, "normal"))
+        ttk.Label(mcp_tab, text="Servers run with local OS permissions. HTTP, environment settings and "
+                  "custom working directories are not imported. Review tools in Tool policy after changes.",
+                  wraplength=680).pack(anchor="w", pady=4)
         for key, text in [("compact", "Compact Unicode responses (experimental)"),
                           ("idle_fast", "Metadata-only idle polling (experimental)")]:
             widget = ttk.Checkbutton(advanced, text=text, variable=self.vars[key])
@@ -137,6 +201,7 @@ class Panel:
         ttk.Button(buttons, text="Copy link", command=self.copy_link).pack(side="right")
         self.reload()
         self.refresh_tools()
+        self.refresh_mcp()
         self.drain()
 
     def field(self, parent, label, key, *, choices=None, browse=None):
@@ -170,8 +235,13 @@ class Panel:
 
     def form(self):
         value = {key: var.get() for key, var in self.vars.items()}
-        for key in ("allow", "plugins", "mcp_args"):
+        for key in ("allow", "plugins"):
             value[key] = [line for line in getattr(self, key).get("1.0", "end-1c").splitlines() if line.strip()]
+        primary = self.mcp_primary
+        value.update(mcp_command=primary["command"] if primary else "",
+                     mcp_name=primary["name"] if primary else value["mcp_name"],
+                     mcp_args=list(primary["args"]) if primary else [],
+                     mcp_servers=validate_servers(self.mcp_extras))
         policy = self.policy_editor.policy
         value["tool_policy"] = None if policy is None else dict(policy)
         return value
@@ -179,12 +249,105 @@ class Panel:
     def fill(self, value):
         for key, var in self.vars.items():
             var.set(value[key])
-        for key in ("allow", "plugins", "mcp_args"):
+        for key in ("allow", "plugins"):
             widget = getattr(self, key)
             widget.delete("1.0", "end")
             widget.insert("1.0", "\n".join(value[key]))
+        servers = combined_servers(value["mcp_command"], value["mcp_args"], value["mcp_name"], value.get("mcp_servers", []))
+        self.mcp_primary = servers[0] if value["mcp_command"] else None
+        self.mcp_extras = servers[1:] if self.mcp_primary else servers
         self.policy_editor = PolicyEditor(value.get("tool_policy"))
         self.refresh_tools()
+        self.refresh_mcp()
+
+    def refresh_mcp(self):
+        self.mcp_tree.delete(*self.mcp_tree.get_children())
+        if self.mcp_primary:
+            self.mcp_tree.insert("", "end", iid="primary", text=self.mcp_primary["name"],
+                                 values=(self.mcp_primary["command"],))
+        for index, server in enumerate(self.mcp_extras):
+            self.mcp_tree.insert("", "end", iid=str(index), text=server["name"], values=(server["command"],))
+
+    def change_mcp(self, primary, extras):
+        if self.running:
+            return False
+        servers = validate_servers(([primary] if primary else []) + extras)
+        if primary == self.mcp_primary and extras == self.mcp_extras:
+            return True
+        if not messagebox.askyesno("Change MCP configuration",
+            "Changing servers clears saved MCP grants and discovery. Legacy access becomes explicit deny-all. "
+            "Existing mailbox bindings cannot be changed; use a new profile and private mailbox. Continue?"):
+            return False
+        self.mcp_primary = servers[0] if primary else None
+        self.mcp_extras = servers[1:] if primary else servers
+        policy = {k: v for k, v in (self.policy_editor.policy or {}).items() if not k.startswith("mcp_")}
+        self.policy_editor = PolicyEditor(policy)
+        self.refresh_tools()
+        self.refresh_mcp()
+        self.status.set("MCP configuration edited — discover and review tools")
+        return True
+
+    def add_mcp(self):
+        if self.running:
+            return
+        dialog = MCPDialog(self.root, dict(name="", command="", args=[]))
+        if dialog.result:
+            try:
+                self.change_mcp(self.mcp_primary, [*self.mcp_extras, dialog.result])
+            except ValueError as exc:
+                messagebox.showerror("MCP server", str(exc))
+
+    def edit_mcp(self):
+        chosen = self.mcp_tree.selection()
+        if self.running or not chosen:
+            return
+        key = chosen[0]
+        server = self.mcp_primary if key == "primary" else self.mcp_extras[int(key)]
+        if any("\n" in arg or "\r" in arg for arg in server["args"]):
+            messagebox.showerror("MCP server", "This server has multiline arguments; edit the local configuration externally.")
+            return
+        dialog = MCPDialog(self.root, server)
+        if dialog.result:
+            try:
+                extras = list(self.mcp_extras)
+                if key == "primary":
+                    self.change_mcp(dialog.result, extras)
+                else:
+                    extras[int(key)] = dialog.result
+                    self.change_mcp(self.mcp_primary, extras)
+            except ValueError as exc:
+                messagebox.showerror("MCP server", str(exc))
+
+    def remove_mcp(self):
+        chosen = self.mcp_tree.selection()
+        if self.running or not chosen:
+            return
+        key = chosen[0]
+        extras = list(self.mcp_extras)
+        if key == "primary":
+            self.change_mcp(None, extras)
+        else:
+            del extras[int(key)]
+            self.change_mcp(self.mcp_primary, extras)
+
+    def import_mcp(self):
+        if self.running:
+            return
+        path = filedialog.askopenfilename(filetypes=[("JSON configuration", "*.json"), ("All files", "*")])
+        if not path:
+            return
+        try:
+            with open(path, encoding="utf-8-sig") as file:
+                servers, skipped = import_config(file.read(256001))
+            if not servers:
+                raise ValueError("No compatible stdio servers. Entries with environment, HTTP or other unsupported fields are skipped.")
+            preview = "\n".join(server["name"] + ": " + server["command"] for server in servers)
+            if skipped:
+                preview += "\nSkipped unsupported entries: " + ", ".join(skipped)
+            if messagebox.askyesno("Import MCP configuration", "Review trusted executables before importing:\n" + preview + "\nImport these servers?"):
+                self.change_mcp(self.mcp_primary, [*self.mcp_extras, *servers])
+        except (ValueError, OSError, RecursionError) as exc:
+            messagebox.showerror("MCP import", str(exc))
 
     def refresh_tools(self):
         tree = self.tool_tree
@@ -310,7 +473,7 @@ class Panel:
                 "Only use a private mailbox. Every editor can issue requests.\n"
                 "Selected Git paths: " + (", ".join(p["allow"]) or "none") +
                 "\nPlugins: " + (", ".join(p["plugins"]) or "none") +
-                "\nMCP: " + (p["mcp_command"] or "disabled") +
+                "\nMCP: " + (", ".join(server["name"] + ": " + server["command"] for server in combined_servers(p["mcp_command"], p["mcp_args"], p["mcp_name"], p["mcp_servers"])) or "disabled") +
                 "\nTool policy: " + ("legacy read-only" if p["tool_policy"] is None else json.dumps(p["tool_policy"], sort_keys=True)) +
                 "\nContinue with these local permissions?"):
                 return
