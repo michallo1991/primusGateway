@@ -10,16 +10,18 @@ from .google_docs import document_id
 from .google_sheets import spreadsheet_id
 from .storage import ensure_private_directory
 from .policy import validate_policy
+from .mcp_config import combined_servers
 
 NAME = re.compile(r"[A-Za-z0-9_-]{1,48}")
 ROOT = Path.home() / ".universal-gateway" / "desktop"
 DEFAULT = dict(name="", transport="sheets", mailbox="", auth="oauth",
                credential="", repo="", allow=[], plugins=[], mcp_command="",
-               mcp_args=[], mcp_name="local", compact=False, idle_fast=False, tool_policy=None)
+               mcp_args=[], mcp_name="local", compact=False, idle_fast=False, tool_policy=None, mcp_servers=[])
 
 
 def validate_profile(value, *, creating=False):
-    if not isinstance(value, dict) or set(value) not in (set(DEFAULT), set(DEFAULT) - {"tool_policy"}):
+    if (not isinstance(value, dict) or set(value) - set(DEFAULT)
+            or (set(DEFAULT) - {"tool_policy", "mcp_servers"}) - set(value)):
         raise ValueError("invalid profile fields")
     p = dict(DEFAULT, **value)
     p["tool_policy"] = validate_policy(p["tool_policy"])
@@ -49,8 +51,8 @@ def validate_profile(value, *, creating=False):
         raise ValueError("invalid plugin name")
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", p["mcp_name"]):
         raise ValueError("invalid MCP label")
-    if p["mcp_args"] and not p["mcp_command"]:
-        raise ValueError("MCP arguments require an executable")
+    servers = combined_servers(p["mcp_command"], p["mcp_args"], p["mcp_name"], p["mcp_servers"])
+    p["mcp_servers"] = servers[1:] if p["mcp_command"] else servers
     for key in ("compact", "idle_fast"):
         if type(p[key]) is not bool:
             raise ValueError("invalid tuning option")
@@ -78,6 +80,8 @@ def permission_key(p):
     # Tuning and display name do not change exposed capabilities.
     fields = [p["repo"], sorted(p["allow"]), sorted(p["plugins"]),
               p["mcp_command"], p["mcp_args"], p["mcp_name"], p["auth"], p["credential"]]
+    if p.get("mcp_servers"):
+        fields.append({"mcp_servers": p["mcp_servers"]})
     if p.get("tool_policy") is not None:
         fields.append({"tool_policy": p["tool_policy"]})
     return hashlib.sha256(json.dumps(fields, ensure_ascii=True, sort_keys=True).encode()).hexdigest()
