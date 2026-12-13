@@ -15,9 +15,14 @@ operation, preserve the exact ID and JSON text.
 
 Supported discovery:
 - system.ping (no args)
+- system.capabilities (no args)
 - tools.list (no args)
 - tools.describe with args {"tool":"NAME"}
 - tools.call with args {"tool":"NAME","arguments":{...}}
+- tools.batch with args {"calls":[{"tool":"NAME","arguments":{...}}]}; at most 8 calls
+
+Batch only combines explicitly exposed tools. It is not a transaction;
+report individual errors and never assume all calls succeeded.
 
 Use tools.describe before calling an unfamiliar tool. Respect pagination
 and commit SHAs. If the base changes, fetch a new HEAD and restart the
