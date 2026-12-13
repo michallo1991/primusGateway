@@ -138,13 +138,8 @@ def command_args(profile, folder, *, creating=False):
     if p["auth"] == "oauth":
         # Separate token for each profile and transport; creation/restart share it.
         args += ["--token-file", str(folder / ("token-" + p["transport"] + ".json"))]
-    if p["repo"]:
-        args += ["--repo", p["repo"]]
-        args += ["--allow=" + pattern for pattern in p["allow"]]
-    args += ["--plugin=" + name for name in p["plugins"]]
-    if p["mcp_command"]:
-        args += ["--mcp-command", p["mcp_command"], "--mcp-name", p["mcp_name"]]
-        args += ["--mcp-arg=" + item for item in p["mcp_args"]]
+    from .tool_inventory import adapter_args
+    args += adapter_args(p)
     if p["tool_policy"] is not None:
         args += ["--tool-policy=" + json.dumps(p["tool_policy"], ensure_ascii=True, sort_keys=True, separators=(",", ":"))]
         if "ask" in p["tool_policy"].values():
