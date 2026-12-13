@@ -9,6 +9,7 @@ import sys
 from .core import Gateway, Registry, encode
 from .git_plugin import GitPlugin
 from .mcp import MCPStdioClient
+from .plugins import discover_plugins, load_plugins
 from .google_docs import document_id, serve
 
 
@@ -36,7 +37,15 @@ def main():
     parser.add_argument("--mcp-arg", action="append", default=[],
                         help="Argument for the configured MCP server; repeatable")
     parser.add_argument("--mcp-name", default="local", help="Short MCP server label")
+    parser.add_argument("--plugin", action="append", default=[],
+                        help="Explicitly load an installed plugin entry point; repeatable")
+    parser.add_argument("--list-plugins", action="store_true",
+                        help="List installed plugin entry points and exit")
     args = parser.parse_args()
+    if args.list_plugins:
+        for name in sorted(discover_plugins()):
+            print(name)
+        return
     if bool(args.repo) != bool(args.allow):
         parser.error("--repo and explicit --allow patterns must be supplied together")
     if bool(args.document) != bool(args.key):
@@ -65,6 +74,11 @@ def main():
     registry = Registry()
     if repo_root:
         GitPlugin(repo_root, args.allow).register(registry)
+    if args.plugin:
+        try:
+            load_plugins(registry, args.plugin)
+        except Exception:
+            parser.error("could not load the explicitly selected plugin")
 
     mcp_client = None
     if args.mcp_command:
@@ -81,7 +95,7 @@ def main():
     gateway = None
     try:
         _prepare_private_storage(database)
-        scope = encode([str(repo_root) if repo_root else None, sorted(args.allow),
+        scope = encode([str(repo_root) if repo_root else None, sorted(args.allow), sorted(args.plugin),
                         [args.mcp_command, args.mcp_arg, args.mcp_name] if args.mcp_command else None])
         fingerprint = hashlib.sha256(scope.encode()).hexdigest()
         channel = ("docs:" + args.document if args.document else "stdin") + ":" + fingerprint
