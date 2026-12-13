@@ -23,11 +23,13 @@ Use repeatable --allow for explicit path patterns. Patterns use Python
 fnmatch (asterisks can cross directory separators). Start with specific
 files, not wildcards. Git must be trusted and available on PATH.
 
-The Git adapter exposes git.head, git.tree, git.read and git.search.
-All reads are from the current committed HEAD; working-tree changes,
-history, remotes, credentials and Git write operations are not exposed.
-Search is bounded to 500 files / 20 MB per request and returns at most
-20 matches per page.
+The built-in protocol provides system.ping, system.capabilities,
+tools.list, tools.describe, tools.call and bounded tools.batch (up to
+eight read-only calls). The Git adapter exposes git.head, git.tree,
+git.read and git.search. All reads are from the current committed HEAD;
+working-tree changes, history, remotes, credentials and Git write
+operations are not exposed. Search is bounded to 500 files / 20 MB per
+request and returns at most 20 matches per page.
 
 ## MCP stdio adapter (experimental)
 
