@@ -12,14 +12,14 @@ from .mcp import MCPStdioClient
 from .plugins import discover_plugins, load_plugins
 from .google_docs import document_id, serve
 from .google_auth import get_credentials
+from .storage import ensure_private_file
 
 
 def _prepare_private_storage(database):
-    database.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    ensure_private_file(database)
+    descriptor = os.open(database, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
+    os.close(descriptor)
     if os.name != "nt":
-        os.chmod(database.parent, 0o700)
-        descriptor = os.open(database, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
-        os.close(descriptor)
         os.chmod(database, 0o600)
 
 
@@ -117,7 +117,10 @@ def main():
 
     gateway = None
     try:
-        _prepare_private_storage(database)
+        try:
+            _prepare_private_storage(database)
+        except OSError:
+            parser.error("local journal directory must be private; choose a new private folder or restrict its permissions")
         scope = encode([str(repo_root) if repo_root else None, sorted(args.allow), sorted(args.plugin),
                         [args.mcp_command, args.mcp_arg, args.mcp_name] if args.mcp_command else None])
         fingerprint = hashlib.sha256(scope.encode()).hexdigest()
