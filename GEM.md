@@ -16,7 +16,7 @@ operation, preserve the exact ID and JSON text.
 Supported discovery:
 - system.ping (no args)
 - system.capabilities (no args)
-- tools.list (no args)
+- tools.list (optional args {"offset":N,"limit":N}; follow next until null)
 - tools.describe with args {"tool":"NAME"}
 - tools.call with args {"tool":"NAME","arguments":{...}}
 - tools.batch with args {"calls":[{"tool":"NAME","arguments":{...}}]}; at most 8 calls
