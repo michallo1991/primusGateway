@@ -363,7 +363,7 @@ deadline, including notifications, and the startup discovery shares a
 single per-server deadline. These timeouts do not sandbox trusted code
 or guarantee cleanup of descendants independently spawned by that code.
 
-No remote MCP authentication, automatic environment-secret transfer, server
+No automatic environment-secret transfer, server
 installation, write tools or live changes to a running worker are
 supported by this stage. Native desktop dialogs need a manual GUI test.
 
@@ -389,7 +389,7 @@ This deliberately implements the handshake-based MCP revision
 2025-03-26 used by the existing stdio adapter, with JSON and POST
 SSE responses, optional session IDs and best-effort session DELETE.
 No legacy GET-based SSE, persistent server-initiated stream, sampling,
-elicitation, OAuth, token headers, automatic session restart or replay
+elicitation, MCP OAuth, arbitrary custom headers, automatic session restart or replay
 of a failed call. Incompatible servers fail closed. HTTP reads have
 socket timeouts, response size limits and elapsed-time checks between
 chunks; OS DNS/connection and individual blocking reads can exceed
@@ -399,3 +399,58 @@ https://modelcontextprotocol.io/specification/2025-03-26/basic/transports
 
 The tests use ephemeral loopback HTTP servers. Live remote TLS
 deployments and native desktop dialogs require separate testing.
+
+### Bearer credentials for HTTPS MCP
+
+Install the optional OS credential-store dependency:
+
+```powershell
+python -m pip install -e ".[docs,auth]"
+```
+
+In **MCP**, add/select an HTTPS server and click **Set token…**. Enter the
+token in the masked dialog. The profile stores a random credential
+reference, not the token. Windows uses Credential Locker; macOS uses
+Keychain; Linux uses Secret Service (a running, unlocked desktop
+keyring is required). If the selected OS backend is unavailable, the
+operation fails; there is no plaintext or environment-variable fallback.
+The token is looked up only at worker startup, including tool discovery.
+It is sent only in the Authorization header to the explicitly configured
+HTTPS endpoint, never to Google, the RPC journal, or a stdio subprocess
+argument. Remote servers receive their own credentials and tool arguments.
+Only trust servers and local plugins you have reviewed. The OS store is
+not isolation from malicious code running as the same user.
+
+A reference is bound to the exact server label, URL, and a random
+generation. Editing the label or URL detaches the old reference.
+A replacement creates a new reference instead of overwriting an old
+credential; this changes the profile binding and requires a fresh
+profile and mailbox. Detaching a token or discarding an edited profile
+does not revoke the previous token on the remote service or automatically
+delete its keyring entry. Remove obsolete entries locally and revoke them
+at the provider when appropriate. Keep the references for cleanup.
+
+CLI (interactive hidden input; no token in the command line):
+
+```powershell
+python -m primus_gateway.mcp_secrets store --name catalog --url https://example.com/mcp
+```
+
+Use the printed reference in an explicit server definition:
+
+```json
+{"name":"catalog","url":"https://example.com/mcp","credential_ref":"<32 lowercase hexadecimal characters>"}
+```
+
+Delete an obsolete local reference with
+`python -m primus_gateway.mcp_secrets delete --name catalog --url https://example.com/mcp --reference REFERENCE`.
+This removes the local entry only; it is not remote revocation.
+Never import raw Authorization headers, secrets, or credential references
+from another application's configuration. Authenticated endpoints require
+HTTPS, including loopback. Missing/rejected credentials fail closed.
+Literal echoes of the token in a tool result are rejected; this is not
+general data-loss prevention. OAuth discovery/refresh, arbitrary auth
+headers and automated token rotation are outside this first version.
+
+Backend APIs are provided by Python keyring:
+https://keyring.readthedocs.io/en/stable/
