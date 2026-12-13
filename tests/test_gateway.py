@@ -36,6 +36,27 @@ class CoreTest(unittest.TestCase):
         self.assertIn("request_id_conflict", self.gateway.responses(body)[0])
         self.assertEqual(self.gateway.responses(body+"\nRESPONSE-x: {}"), [])
 
+    def test_argument_schema_is_enforced(self):
+        strict = Registry()
+        strict.add("demo.strict", lambda a: a, "strict",
+                   {"type": "object", "properties": {"count": {"type": "integer", "minimum": 1}},
+                    "required": ["count"], "additionalProperties": False},
+                   enabled=True, read_only=True)
+        gw = Gateway(strict, ":memory:", "schema")
+        self.addCleanup(gw.close)
+        def call(rid, args):
+            return gw.handle(rid, encode({"op": "tools.call",
+                "args": {"tool": "demo.strict", "arguments": args}}))
+        self.assertEqual(call("good", {"count": 2}), {"result": {"count": 2}})
+        self.assertEqual(call("missing", {}), {"error": "invalid_arguments"})
+        self.assertEqual(call("wrong", {"count": True}), {"error": "invalid_arguments"})
+        self.assertEqual(call("extra", {"count": 2, "unexpected": 1}), {"error": "invalid_arguments"})
+
+    def test_invalid_input_is_bounded(self):
+        self.assertEqual(self.gateway.handle(None, "{}"), {"error": "invalid_request"})
+        self.assertEqual(self.gateway.handle("large", " " * 16001), {"error": "request_too_large"})
+        self.assertEqual(self.gateway.responses("nothing", limit=0), [])
+
     def test_durable_journal(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp)/"journal.db"
