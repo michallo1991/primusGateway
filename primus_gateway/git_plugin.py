@@ -130,6 +130,62 @@ class GitPlugin:
         return {"sha": sha, "path": path, "text": page,
                 "next": offset + len(page) if offset + len(page) < len(text) else None}
 
+    def log(self, args):
+        if set(args) - {"sha", "offset", "limit"}:
+            raise ToolError("invalid_arguments")
+        sha, offset = self.revision(args), self.offset(args)
+        limit = args.get("limit", 10)
+        if type(limit) is not int or not 1 <= limit <= 10:
+            raise ToolError("invalid_arguments")
+        raw = self.git(
+            "log", "--no-decorate", "--no-show-signature",
+            "--max-count=" + str(limit + 1), "--skip=" + str(offset),
+            "--format=%H%x1f%an%x1f%aI%x1f%s", sha,
+        ).decode("utf-8", "replace")
+        rows = []
+        for line in raw.splitlines():
+            parts = line.split("\x1f", 3)
+            if len(parts) != 4:
+                continue
+            commit, author, date, subject = parts
+            rows.append({"sha": commit, "author": "".join(c for c in author if c.isprintable())[:80],
+                         "date": date[:40], "subject": "".join(c for c in subject if c.isprintable())[:160]})
+        page = rows[:limit]
+        return {"sha": sha, "commits": page,
+                "next": offset + len(page) if len(rows) > limit else None}
+
+    def diff(self, args):
+        if set(args) - {"sha", "base", "path"} or not isinstance(args.get("base"), str):
+            raise ToolError("invalid_arguments")
+        sha = self.revision(args)
+        base = args["base"]
+        if not SHA.fullmatch(base):
+            raise ToolError("commit_sha_required")
+        path = args.get("path")
+        if path is not None and (not isinstance(path, str) or not self.allowed(path)):
+            raise ToolError("path_denied")
+        if base == sha:
+            return {"base": base, "sha": sha, "files": 0, "diff": "", "truncated": False}
+        merge_base = self.git("merge-base", base, sha).decode().strip()
+        if merge_base != base:
+            raise ToolError("base_not_ancestor")
+        if path is None:
+            paths = sorted({entry[0] for entry in self.entries(base)}
+                           | {entry[0] for entry in self.entries(sha)})
+            if len(paths) > 50:
+                raise ToolError("too_many_paths")
+        else:
+            paths = [path]
+        if not paths:
+            return {"base": base, "sha": sha, "files": 0, "diff": "", "truncated": False}
+        pathspecs = [":(literal)" + item for item in paths]
+        raw = self.git(
+            "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv",
+            "--no-color", "--no-renames", "--unified=2", base, sha, "--", *pathspecs,
+        ).decode("utf-8", "replace")
+        return {"base": base, "sha": sha, "files": len(paths),
+                "diff": raw[:4000], "truncated": len(raw) > 4000}
+
     def search(self, args):
         if set(args) - {"sha", "query", "offset"} or not isinstance(args.get("query"), str):
             raise ToolError("invalid_arguments")
@@ -181,6 +237,10 @@ class GitPlugin:
              {"sha": "string", "path": "string", "offset": "integer"}, ["sha", "path"]),
             ("git.search", self.search, "Search allowed committed text files.",
              {"sha": "string", "query": "string", "offset": "integer"}, ["sha", "query"]),
+            ("git.log", self.log, "Read recent commit summaries from the current branch.",
+             {"sha": "string", "offset": "integer", "limit": "integer"}, ["sha"]),
+            ("git.diff", self.diff, "Compare the current commit with an ancestor, limited to allowed paths.",
+             {"sha": "string", "base": "string", "path": "string"}, ["sha", "base"]),
         ]
         for name, fn, description, fields, required in definitions:
             schema = {
