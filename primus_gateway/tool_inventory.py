@@ -1,5 +1,6 @@
 """Local tool inventory and desktop policy editing without Tk dependencies."""
 import json
+from .mcp_config import combined_servers
 from .policy import TOOL, MODES, validate_policy
 
 MAX_TOOLS = 500
@@ -37,11 +38,12 @@ def adapter_args(profile):
         args += ["--repo", profile["repo"]]
         args += ["--allow=" + pattern for pattern in profile["allow"]]
     args += ["--plugin=" + name for name in profile["plugins"]]
-    if profile["mcp_args"] and not profile["mcp_command"]:
-        raise ValueError("MCP arguments require an executable")
+    servers = combined_servers(profile["mcp_command"], profile["mcp_args"], profile["mcp_name"], profile.get("mcp_servers", []))
     if profile["mcp_command"]:
         args += ["--mcp-command", profile["mcp_command"], "--mcp-name", profile["mcp_name"]]
         args += ["--mcp-arg=" + item for item in profile["mcp_args"]]
+    for server in (servers[1:] if profile["mcp_command"] else servers):
+        args.append("--mcp-server=" + json.dumps(server, ensure_ascii=True, sort_keys=True, separators=(",", ":")))
     return args
 
 
