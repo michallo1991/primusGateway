@@ -78,13 +78,14 @@ def main():
             mcp_client.close()
             parser.error("could not initialize the configured MCP server")
 
-    _prepare_private_storage(database)
-    scope = encode([str(repo_root) if repo_root else None, sorted(args.allow),
-                    [args.mcp_command, args.mcp_arg, args.mcp_name] if args.mcp_command else None])
-    fingerprint = hashlib.sha256(scope.encode()).hexdigest()
-    channel = ("docs:" + args.document if args.document else "stdin") + ":" + fingerprint
-    gateway = Gateway(registry, database, channel)
+    gateway = None
     try:
+        _prepare_private_storage(database)
+        scope = encode([str(repo_root) if repo_root else None, sorted(args.allow),
+                        [args.mcp_command, args.mcp_arg, args.mcp_name] if args.mcp_command else None])
+        fingerprint = hashlib.sha256(scope.encode()).hexdigest()
+        channel = ("docs:" + args.document if args.document else "stdin") + ":" + fingerprint
+        gateway = Gateway(registry, database, channel)
         if args.document:
             try:
                 from google.auth.transport.requests import AuthorizedSession
@@ -103,7 +104,8 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        gateway.close()
+        if gateway:
+            gateway.close()
         if mcp_client:
             mcp_client.close()
 
