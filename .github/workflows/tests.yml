@@ -52,3 +52,6 @@ jobs:
       - name: Test installed imports outside the repository
         working-directory: ${{ runner.temp }}
         run: python -I -c "from google.auth.transport.requests import AuthorizedSession; from primus_gateway.google_sheets import SheetsTransport, create_mailbox, spreadsheet_id; print('Installed Sheets imports OK')"
+      - name: Test installed desktop imports
+        working-directory: ${{ runner.temp }}
+        run: python -I -c "import tkinter; from primus_gateway.desktop import main; print('Desktop imports OK')"
