@@ -77,7 +77,8 @@ def main():
             key = args.key.expanduser().resolve(strict=True)
         except OSError:
             parser.error("Google service-account key file does not exist")
-        if not key.is_file() or (repo_root and key.is_relative_to(repo_root)):
+        if (not key.is_file() or key == database
+                or (repo_root and key.is_relative_to(repo_root))):
             parser.error("keep a valid service-account key outside the exposed repository")
         if os.name != "nt" and stat.S_IMODE(key.stat().st_mode) & 0o077:
             parser.error("service-account key permissions must be restricted (chmod 600)")
@@ -89,7 +90,7 @@ def main():
         token_file = (args.token_file or (Path.home() / ".universal-gateway" / "token.json")).expanduser().resolve()
         if (not oauth_client.is_file()
                 or (repo_root and (oauth_client.is_relative_to(repo_root) or token_file.is_relative_to(repo_root)))
-                or token_file == database or token_file == oauth_client):
+                or oauth_client == database or token_file == database or token_file == oauth_client):
             parser.error("keep OAuth client and token files outside the exposed repository")
 
     registry = Registry()
