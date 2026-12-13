@@ -53,6 +53,19 @@ class CoreTest(unittest.TestCase):
         self.assertIn("request_id_conflict", self.gateway.responses(body)[0])
         self.assertEqual(self.gateway.responses(body+"\nRESPONSE-x: {}"), [])
 
+    def test_tool_discovery_paginates(self):
+        registry = Registry()
+        for index in range(60):
+            registry.add("demo.tool_" + str(index), lambda args: {}, "test tool", {},
+                         enabled=True, read_only=True)
+        first = registry.call("tools.list", {})
+        second = registry.call("tools.list", {"offset": first["next"], "limit": 50})
+        self.assertEqual(len(first["tools"]), 50)
+        self.assertEqual(first["total"], 60)
+        self.assertEqual(first["next"], 50)
+        self.assertEqual(len(second["tools"]), 10)
+        self.assertIsNone(second["next"])
+
     def test_argument_schema_is_enforced(self):
         strict = Registry()
         strict.add("demo.strict", lambda a: a, "strict",
