@@ -49,6 +49,9 @@ def get_credentials(*, service_account=None, oauth_client=None, token_file=None)
     token_path = Path(token_file).expanduser().resolve()
     if not client_path.is_file():
         raise ValueError("OAuth desktop client file is not a regular file")
+    _private_parent(token_path)
+    if token_path.is_file() and os.name != "nt":
+        os.chmod(token_path, 0o600)
     credentials = None
     if token_path.is_file():
         credentials = UserCredentials.from_authorized_user_file(str(token_path), SCOPES)
