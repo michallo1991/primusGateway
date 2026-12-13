@@ -212,7 +212,7 @@ file, a private mailbox, and optional Git path allowlist. For a fresh
 OAuth Sheets mailbox leave its ID blank and click Create private Sheets
 mailbox, then Start gateway. Docs requires an existing document.
 Plugin entry points are listed without importing them. Opt in by name.
-MCP supports one existing trusted stdio executable and explicit arguments;
+MCP supports up to six existing trusted stdio executables with explicit arguments;
 the panel does not install servers or turn read-only annotations into a
 sandbox. No automatic discovery or execution of downloaded tools.
 
@@ -234,8 +234,7 @@ The desktop is independent of World of Primus and does not migrate any
 campaign state. Existing CLI options remain supported. Tkinter was chosen
 over Electron or a local web service to avoid additional dependencies,
 network exposure and a second RPC engine. The UI is English for this
-standalone public project; localization and additional MCP servers can
-follow after testing. No automatic publication, write tools or remote
+standalone public project; localization and additional transport types can follow after testing. No automatic publication, write tools or remote
 installation are enabled. The native window itself needs a manual GUI test.
 
 ## Per-tool permission policy (experimental)
@@ -289,7 +288,7 @@ still needs a manual desktop test.
 ### Graphical tool discovery
 
 1. Enter a profile name and configure Git paths, installed plugins and/or
-   a trusted local MCP server. Google credentials and a mailbox are not
+   trusted local MCP servers. Google credentials and a mailbox are not
    required for discovery.
 2. Open **Tool policy** and select **Discover tools**. After confirmation,
    a separate local process starts the configured adapters, lists their
@@ -316,3 +315,54 @@ the UI event loop. Failures do not grant any additional permissions. The
 desktop requires a valid profile name so discovery and execution use the
 same working directory. Native window behavior has not been validated by
 headless tests.
+
+### Multiple local MCP servers
+
+Open the **MCP** tab to add, edit or remove up to six stdio servers in a
+profile. Each server has its own executable, arguments and unique label.
+Tools appear under `mcp_<label>.<tool>`. Labels that normalize to the
+same namespace are rejected; ambiguous normalized tool names are not
+exposed. The read-only filter and per-tool permissions still apply.
+
+**Import JSON…** accepts the command/args subset of configuration files
+with either a top-level `mcpServers` or `servers` object:
+
+```json
+{
+  "mcpServers": {
+    "notes": {"command": "python", "args": ["C:/local/notes_server.py"]},
+    "catalog": {"type": "stdio", "command": "node", "args": ["C:/local/catalog_server.js"]}
+  }
+}
+```
+
+Import only reads a local file, previews compatible entries and asks for
+confirmation. Entries containing nonempty environment settings, URLs,
+headers, custom working directories, disabled flags or other unsupported
+fields are skipped and reported. Secrets in command arguments are not
+detected or redacted automatically: do not import such arguments. Use
+absolute paths; the desktop starts servers from its profile runtime
+directory, not the imported application's directory. Existing servers
+are not silently replaced. No downloading or installation is performed
+by the import feature. Trusted executable initialization can itself run
+arbitrary local code or use the network.
+
+After any MCP configuration change the desktop clears MCP grants and
+discovery. A legacy-access profile becomes explicit deny-all. Discover
+tools again and grant the necessary permissions. A change to an existing
+mailbox binding requires a new profile and private mailbox.
+
+The previous single-server CLI flags continue to work. Additional
+servers use repeatable `--mcp-server` arguments, each a JSON object with
+`name`, `command`, and `args`. With no additional servers, the old journal
+fingerprint remains unchanged. Configurations with added servers include
+their definitions in the scope fingerprint. Startup is all-or-nothing:
+if a configured server fails to initialize, the gateway closes started
+clients and does not enter the polling loop. Each MCP request uses a
+deadline, including notifications, and the startup discovery shares a
+single per-server deadline. These timeouts do not sandbox trusted code
+or guarantee cleanup of descendants independently spawned by that code.
+
+No remote HTTP MCP, automatic environment-secret transfer, server
+installation, write tools or live changes to a running worker are
+supported by this stage. Native desktop dialogs need a manual GUI test.
