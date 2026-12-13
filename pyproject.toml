@@ -5,7 +5,18 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "primus-gateway"
 version = "0.1.0"
-description = "Local plugin-based RPC gateway with a Google Docs mailbox transport"
+description = "Local plugin-based tool gateway with pluggable transports"
+readme = "README.md"
+license = {text = "MIT"}
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+]
 requires-python = ">=3.10"
 dependencies = []
 
