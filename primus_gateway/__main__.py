@@ -8,7 +8,7 @@ import sys
 
 from .core import Gateway, Registry, encode
 from .git_plugin import GitPlugin
-from .mcp import MCPStdioClient
+from .mcp_config import MCPPool, combined_servers, parse_server
 from .plugins import discover_plugins, load_plugins
 from .google_docs import document_id, serve
 from .google_sheets import SheetsTransport, spreadsheet_id, create_mailbox
@@ -51,6 +51,7 @@ def main():
     parser.add_argument("--mcp-arg", action="append", default=[],
                         help="Argument for the configured MCP server; repeatable")
     parser.add_argument("--mcp-name", default="local", help="Short MCP server label")
+    parser.add_argument("--mcp-server", action="append", default=[], help="Additional stdio server as JSON name/command/args; repeatable")
     parser.add_argument("--plugin", action="append", default=[],
                         help="Explicitly load an installed plugin entry point; repeatable")
     parser.add_argument("--tool-policy", help="Exact-name JSON object: allow, ask or deny; unlisted tools denied")
@@ -90,8 +91,11 @@ def main():
         parser.error("--stop-file requires a Google transport")
     if args.once and not google_transport:
         parser.error("--once requires a Google transport")
-    if args.mcp_arg and not args.mcp_command:
-        parser.error("--mcp-arg requires --mcp-command")
+    try:
+        extras = [parse_server(raw) for raw in args.mcp_server]
+        servers = combined_servers(args.mcp_command, args.mcp_arg, args.mcp_name, extras)
+    except (ValueError, RecursionError):
+        parser.error("invalid MCP server configuration or duplicate server label")
 
     repo_root = args.repo.resolve(strict=True) if args.repo else None
     database = args.database.expanduser().resolve()
@@ -134,17 +138,11 @@ def main():
         except Exception:
             parser.error("could not load the explicitly selected plugin")
 
-    mcp_client = None
-    if args.mcp_command:
-        mcp_client = MCPStdioClient(
-            [args.mcp_command, *args.mcp_arg], name=args.mcp_name
-        )
-        try:
-            mcp_client.start()
-            mcp_client.register(registry)
-        except Exception:
-            mcp_client.close()
-            parser.error("could not initialize the configured MCP server")
+    pool = MCPPool(servers)
+    try:
+        pool.start(registry)
+    except Exception:
+        parser.error("could not initialize all configured MCP servers")
 
     gateway = None
     try:
@@ -162,6 +160,8 @@ def main():
             parser.error("local journal directory must be private; choose a new private folder or restrict its permissions")
         scope_fields = [str(repo_root) if repo_root else None, sorted(args.allow), sorted(args.plugin),
                         [args.mcp_command, args.mcp_arg, args.mcp_name] if args.mcp_command else None]
+        if extras:
+            scope_fields.append({'mcp_servers': extras})
         if policy is not None:
             scope_fields.append({'tool_policy': policy})
         scope = encode(scope_fields)
@@ -208,8 +208,7 @@ def main():
     finally:
         if gateway:
             gateway.close()
-        if mcp_client:
-            mcp_client.close()
+        pool.close()
 
 
 if __name__ == "__main__":
