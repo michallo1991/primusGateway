@@ -151,6 +151,7 @@ class SheetsTransport:
         self.session = session
         self.compact = compact
         self.report = report
+        self.last_stats = None
         self.id = spreadsheet_id(spreadsheet)
         self.url = "https://sheets.googleapis.com/v4/spreadsheets/" + self.id
 
@@ -191,6 +192,9 @@ class SheetsTransport:
         read_ms = round((time.monotonic() - started) * 1000)
         size = COMPACT_CHUNK_SIZE if self.compact else CHUNK_SIZE
         count = 0
+        pending = len(set(requests) - set(responses))
+        self.last_stats = {"requests": len(requests), "pending": pending,
+                           "response_rows": existing_rows, "max_rows": MAX_ROWS}
         for rid, raw in requests.items():
             if rid in responses:
                 continue
@@ -211,6 +215,7 @@ class SheetsTransport:
                             f"read={read_ms}ms rpc={rpc_ms}ms write={write_ms}ms")
             existing_rows += len(rows)
             count += 1
+            self.last_stats.update(pending=pending - count, response_rows=existing_rows)
             if count >= limit:
                 break
         return count
