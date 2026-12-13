@@ -158,6 +158,8 @@ class GoogleAuthTest(unittest.TestCase):
             get_credentials()
         with self.assertRaises(ValueError):
             get_credentials(service_account="key.json", oauth_client="client.json")
+        with self.assertRaises(ValueError):
+            get_credentials(oauth_client="client.json")
 
     def test_private_storage_does_not_change_shared_parent_permissions(self):
         if os.name == "nt":
