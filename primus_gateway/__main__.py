@@ -14,6 +14,7 @@ from .google_docs import document_id, serve
 from .google_sheets import SheetsTransport, spreadsheet_id, create_mailbox
 from .google_auth import get_credentials
 from .storage import ensure_private_file
+from .process_lock import process_lock
 
 
 def _prepare_private_storage(database):
@@ -42,6 +43,7 @@ def main():
     parser.add_argument("--token-file", type=Path,
                         help="Private OAuth token cache; defaults under the user profile")
     parser.add_argument("--once", action="store_true")
+    parser.add_argument("--stop-file", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--compact-sheets", action="store_true", help="Use larger Unicode response cells (experimental)")
     parser.add_argument("--idle-fast-sheets", action="store_true", help="Skip historical reply bodies during idle polling (experimental)")
     parser.add_argument("--mcp-command", help="Configured local MCP server executable")
@@ -70,6 +72,8 @@ def main():
         parser.error("--create-sheets requires --oauth-client")
     if args.token_file and not args.oauth_client:
         parser.error("--token-file requires --oauth-client")
+    if args.stop_file and not google_transport:
+        parser.error("--stop-file requires a Google transport")
     if args.once and not google_transport:
         parser.error("--once requires a Google transport")
     if args.mcp_arg and not args.mcp_command:
@@ -156,12 +160,17 @@ def main():
                     args.sheets = create_mailbox(session, args.create_sheets)
                     print("Mailbox: https://docs.google.com/spreadsheets/d/" + args.sheets + "/edit", flush=True)
                 channel = ("sheets:" + args.sheets if args.sheets else "docs:" + args.document) + ":" + fingerprint
-                gateway = Gateway(registry, database, channel)
-                if args.sheets:
-                    SheetsTransport(session, args.sheets, compact=args.compact_sheets,
-                                    idle_fast=args.idle_fast_sheets, report=lambda line: print(line, flush=True)).serve(gateway, once=args.once)
-                else:
-                    serve(session, args.document, gateway, once=args.once)
+                stop = args.stop_file.exists if args.stop_file else None
+                with process_lock(("sheets:" + args.sheets) if args.sheets else ("docs:" + args.document)):
+                    if stop and stop():
+                        return
+                    gateway = Gateway(registry, database, channel)
+                    print("Worker started; mailbox lock acquired.", flush=True)
+                    if args.sheets:
+                        SheetsTransport(session, args.sheets, compact=args.compact_sheets,
+                                        idle_fast=args.idle_fast_sheets, report=lambda line: print(line, flush=True)).serve(gateway, once=args.once, stop=stop)
+                    else:
+                        serve(session, args.document, gateway, once=args.once, stop=stop)
         else:
             gateway = Gateway(registry, database, "stdin:" + fingerprint)
             for line in sys.stdin:
