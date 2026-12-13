@@ -28,9 +28,10 @@ tools.list, tools.describe, tools.call and bounded tools.batch (up to
 eight read-only calls). The Git adapter exposes git.head, git.tree,
 git.read, git.search, git.log and git.diff. Reads and history are tied
 to the current committed HEAD; working-tree changes, remotes, credentials
-and Git write operations are not exposed. Search is bounded to 500 files
-/ 20 MB per request and returns at most 8 matches per page. Diffs are
-restricted to allowlisted paths and an ancestor of the current commit.
+and Git write operations are not exposed. Search is bounded to 500 files / 20 MB per
+request and returns at most 8 matches per page. Diffs are restricted to
+allowlisted paths, an ancestor of the current commit, 50 paths and 2 MB
+of source data per request.
 
 ## MCP stdio adapter (experimental)
 
