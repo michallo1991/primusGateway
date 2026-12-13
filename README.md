@@ -2,12 +2,12 @@
 
 Independent local tool gateway. Google Docs is one transport, Git is one
 optional plugin. No imports from World of Primus, no Gemini API key, no
-inbound network listener. This directory is intended to become its own
-repository after validation. The campaign gateway remains unchanged.
+inbound network listener. This is a standalone prototype, extracted without campaign data or history.
+The original campaign gateway remains unchanged.
 
 ## Run locally (Python 3.10+, Git for the Git plugin)
 
-From this directory:
+From the repository root:
 
 ```powershell
 python -m venv .venv
