@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-from primus_gateway.core import Gateway, Registry, encode
+from primus_gateway.core import Gateway, Registry, ToolError, encode
 from primus_gateway.git_plugin import GitPlugin
 from primus_gateway.google_docs import poll, document_id
 from primus_gateway.mcp import MCPStdioClient
@@ -146,6 +146,13 @@ class PluginTest(unittest.TestCase):
         self.assertEqual(calls, ["loaded"])
 
 class MCPTest(unittest.TestCase):
+    def test_timeout_terminates_desynchronized_server(self):
+        client = MCPStdioClient([sys.executable, "-u", "-c", "import time; time.sleep(5)"],
+                                name="slow", timeout=0.1)
+        with self.assertRaises(ToolError):
+            client.start()
+        self.assertIsNone(client.process)
+
     def test_stdio_discovery_and_read_only_filter(self):
         script = r"""
 import json, sys
