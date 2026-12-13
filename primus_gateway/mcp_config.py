@@ -17,21 +17,30 @@ def validate_servers(value):
         raise ValueError("configure at most six MCP servers")
     seen, result = set(), []
     for server in value:
-        if not isinstance(server, dict) or set(server) != {"name", "command", "args"}:
-            raise ValueError("MCP server requires name, command and args")
-        name, command, args = server["name"], server["command"], server["args"]
+        if not isinstance(server, dict):
+            raise ValueError("invalid MCP server")
+        name = server.get("name")
         if not isinstance(name, str) or not NAME.fullmatch(name):
             raise ValueError("invalid MCP server name")
-        if (not isinstance(command, str) or not command.strip() or len(command) > 4096
-                or "\0" in command or "\n" in command or "\r" in command
-                or not isinstance(args, list) or len(args) > 100
-                or any(not isinstance(arg, str) or not arg or len(arg) > 4096 or "\0" in arg for arg in args)):
-            raise ValueError("invalid MCP executable or argument list")
+        if set(server) == {"name", "url"}:
+            from .mcp_http import endpoint
+            endpoint(server["url"])
+            candidate = dict(name=name, url=server["url"])
+        elif set(server) == {"name", "command", "args"}:
+            command, args = server["command"], server["args"]
+            if (not isinstance(command, str) or not command.strip() or len(command) > 4096
+                    or "\0" in command or "\n" in command or "\r" in command
+                    or not isinstance(args, list) or len(args) > 100
+                    or any(not isinstance(arg, str) or not arg or len(arg) > 4096 or "\0" in arg for arg in args)):
+                raise ValueError("invalid MCP executable or argument list")
+            candidate = dict(name=name, command=command, args=list(args))
+        else:
+            raise ValueError("MCP server requires name and URL or command and args")
         label = namespace(name)
         if label in seen:
             raise ValueError("duplicate or colliding MCP server label")
         seen.add(label)
-        result.append(dict(name=name, command=command, args=list(args)))
+        result.append(candidate)
     if len(json.dumps(result, ensure_ascii=True)) > 12000:
         raise ValueError("MCP configuration too large for portable command-line use")
     return result
@@ -62,16 +71,20 @@ def import_config(raw):
         raise ValueError("invalid MCP server collection")
     accepted, skipped = [], []
     for name, spec in entries.items():
-        # No env, headers, cwd, URL, disabled entries or provider-specific fields.
-        # Reject rather than silently changing the meaning of a configuration.
-        if (not isinstance(spec, dict) or set(spec) - {"command", "args", "type", "env"}
-                or spec.get("type", "stdio") != "stdio" or spec.get("env")
-                or not isinstance(spec.get("env", {}), dict)):
+        # Never copy auth, environment, cwd or provider-specific fields.
+        if not isinstance(spec, dict):
             skipped.append(name)
             continue
         try:
-            candidate = validate_servers([dict(name=name, command=spec.get("command"),
-                                               args=spec.get("args", []))])[0]
+            if set(spec) <= {"type", "url"} and spec.get("type") in ("http", "streamable-http"):
+                candidate = validate_servers([dict(name=name, url=spec.get("url"))])[0]
+            elif (set(spec) <= {"command", "args", "type", "env"}
+                    and spec.get("type", "stdio") == "stdio" and not spec.get("env")
+                    and isinstance(spec.get("env", {}), dict)):
+                candidate = validate_servers([dict(name=name, command=spec.get("command"),
+                                                   args=spec.get("args", []))])[0]
+            else:
+                raise ValueError("unsupported server configuration")
         except ValueError:
             skipped.append(name)
             continue
@@ -81,10 +94,12 @@ def import_config(raw):
 
 class MCPPool:
     """All-or-nothing startup. Close every started client on failure."""
-    def __init__(self, servers, factory=None):
+    def __init__(self, servers, factory=None, http_factory=None):
         from .mcp import MCPStdioClient
+        from .mcp_http import MCPHttpClient
         self.servers = validate_servers(servers)
         self.factory = factory or MCPStdioClient
+        self.http_factory = http_factory or MCPHttpClient
         self.clients = []
 
     def start(self, registry):
@@ -93,7 +108,8 @@ class MCPPool:
         original = dict(registry.tools)
         try:
             for server in self.servers:
-                client = self.factory([server["command"], *server["args"]], name=server["name"])
+                client = (self.http_factory(server["url"], name=server["name"]) if "url" in server else
+                          self.factory([server["command"], *server["args"]], name=server["name"]))
                 self.clients.append(client)
                 client.start()
                 client.register(registry)
