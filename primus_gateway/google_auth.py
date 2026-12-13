@@ -2,18 +2,19 @@
 import os
 from pathlib import Path
 
+from .storage import ensure_private_directory, ensure_private_file
+
 SCOPES = ["https://www.googleapis.com/auth/documents"]
 
 
 def _private_parent(path):
-    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-    if os.name != "nt":
-        os.chmod(path.parent, 0o700)
+    ensure_private_directory(path.parent)
 
 
 def _save_token(path, credentials):
     _private_parent(path)
     temporary = path.with_name(path.name + ".tmp")
+    ensure_private_file(temporary)
     temporary.write_text(credentials.to_json(), encoding="utf-8")
     if os.name != "nt":
         os.chmod(temporary, 0o600)
@@ -50,8 +51,8 @@ def get_credentials(*, service_account=None, oauth_client=None, token_file=None)
     if not client_path.is_file():
         raise ValueError("OAuth desktop client file is not a regular file")
     _private_parent(token_path)
-    if token_path.is_file() and os.name != "nt":
-        os.chmod(token_path, 0o600)
+    if token_path.is_file():
+        ensure_private_file(token_path)
     credentials = None
     if token_path.is_file():
         credentials = UserCredentials.from_authorized_user_file(str(token_path), SCOPES)
