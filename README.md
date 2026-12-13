@@ -140,3 +140,40 @@ python -m unittest discover -s tests -v
 
 See LICENSE for terms. Do not treat this prototype as a hardened remote
 execution service; it deliberately has no inbound network listener.
+
+
+## Google Sheets transport (experimental)
+
+Enable **Google Sheets API** in the Google Cloud project. For OAuth, create
+a new private mailbox with the restricted `drive.file` scope:
+
+```powershell
+python -m pip install -e ".[docs]"
+python -m primus_gateway --create-sheets "Primus Gateway" --oauth-client C:\Private\oauth-client.json --repo C:\Projects\Example --allow README.md
+```
+
+The program prints the link. Copy it into Gemini with [GEM_SHEETS.md](GEM_SHEETS.md).
+Restart with `--sheets ID_OR_LINK` instead of `--create-sheets`; never create
+a new mailbox just to restart. OAuth can access only sheets authorized for
+this application (a pre-existing manually created spreadsheet may not be
+accessible). For an existing private sheet, alternatively use a dedicated
+service account with editor access and `--sheets ID --key PATH`. The two
+tabs require exact headers:
+
+| Requests | ID | Operation | Arguments | Status |
+| --- | --- | --- | --- | --- |
+| Responses | ID | Result | Status | Part / Parts / SHA256 / RequestSHA256 |
+
+The gateway only appends response rows using RAW writes; the request
+Status stays PENDING, and response completeness determines completion.
+Responses larger than 12,000 JSON characters are split and checksummed.
+The local RPC journal remains authoritative for retries. A conflicting ID,
+edited completed request or incomplete response stops processing rather than
+guessing. Use one worker and a new sheet for each configuration/permission
+change. Sheets and Docs have separate journal namespaces and OAuth caches.
+No automatic mailbox rotation or archive yet (4,000 rows per tab; reserve
+space for a maximum-sized response). Reads currently fetch both tabs as
+one batch, not a cursor. A compromised spreadsheet editor can forge
+requests and responses; checksums detect accidental corruption, not
+authenticity. Do not reuse the original ad hoc test sheet without matching
+headers and removing its test data; preferably create a fresh mailbox.
