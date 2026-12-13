@@ -237,3 +237,53 @@ network exposure and a second RPC engine. The UI is English for this
 standalone public project; localization and additional MCP servers can
 follow after testing. No automatic publication, write tools or remote
 installation are enabled. The native window itself needs a manual GUI test.
+
+## Per-tool permission policy (experimental)
+
+In addition to selecting plugins and Git paths, restrict individual tool
+names with an explicit JSON object. The desktop has a **Tool policy** tab.
+For example:
+
+```json
+{"git.head":"allow","git.read":"ask","git.search":"deny"}
+```
+
+- **allow**: execute an enabled read-only tool after argument validation.
+- **ask**: require local confirmation for that exact invocation. The desktop
+  worker displays the validated arguments in a local window. Allow once
+  authorizes only this call; close, deny, timeout (60 seconds), shutdown or
+  an unavailable GUI deny it. No approval comes from Google or the model.
+- **deny** (including unlisted names): hide the tool from discovery and
+  reject calls, including calls inside a batch.
+
+A blank desktop policy preserves the existing explicit plugin opt-in
+behavior. An empty object denies every tool. Policies never enable disabled
+or write-capable tools, nor widen the Git path allowlist. Tool descriptions
+include the effective permission when a policy is configured.
+A denied invocation receives a terminal error; an exact retry with the same
+request ID replays that result, not a second confirmation. Use a new ID only
+for a new invocation after the user requests it. No automatic retry of a
+denial. The journal stores results as before; no approval token is exposed
+through RPC.
+
+Local CLI discovery (uses configured trusted adapters, no Google access):
+
+```powershell
+python -m primus_gateway --repo C:\Projects\Example --allow README.md --list-tools
+```
+
+CLI workers can use `--tool-policy` with the JSON object as a single argument.
+`--local-approval` explicitly enables the local GUI confirmation callback
+for ask tools; otherwise ask fails with approval_required. The desktop
+enables it when the profile contains ask. No display is needed for allow
+or deny. Existing desktop profiles load without conversion; policy changes
+require a new profile and private mailbox. When using the CLI directly,
+also use a fresh mailbox for policy changes, not a live queue with old
+requests. The journal scope includes the explicit policy.
+
+This is an additional application-level restriction, not a sandbox for
+trusted plugins or MCP executable code. Google mailbox editors can still
+submit requests; only local approval can authorize an ask invocation.
+No write tools, remote grants, automatic permanent approvals, or background
+approval service have been introduced. Native approval dialog behavior
+still needs a manual desktop test.
