@@ -236,8 +236,17 @@ class Registry:
                                "tools.describe", "tools.call", "tools.batch"],
                 "tool_count": sum(1 for _, (_, _, allowed) in self.tools.items() if allowed),
             }
-        if op == "tools.list" and not args:
-            return {"tools": [name for name, (_, _, allowed) in sorted(self.tools.items()) if allowed]}
+        if op == "tools.list" and set(args) <= {"offset", "limit"}:
+            offset = args.get("offset", 0)
+            limit = args.get("limit", 50)
+            if type(offset) is not int or not 0 <= offset <= 100000:
+                raise ToolError("invalid_arguments")
+            if type(limit) is not int or not 1 <= limit <= 50:
+                raise ToolError("invalid_arguments")
+            names = [name for name, (_, _, allowed) in sorted(self.tools.items()) if allowed]
+            page = names[offset:offset + limit]
+            return {"tools": page, "total": len(names),
+                    "next": offset + len(page) if offset + len(page) < len(names) else None}
         if op == "tools.batch" and set(args) == {"calls"}:
             calls = args["calls"]
             if not isinstance(calls, list) or not 1 <= len(calls) <= 8:
