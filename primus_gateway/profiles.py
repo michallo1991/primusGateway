@@ -9,18 +9,20 @@ import os
 from .google_docs import document_id
 from .google_sheets import spreadsheet_id
 from .storage import ensure_private_directory
+from .policy import validate_policy
 
 NAME = re.compile(r"[A-Za-z0-9_-]{1,48}")
 ROOT = Path.home() / ".universal-gateway" / "desktop"
 DEFAULT = dict(name="", transport="sheets", mailbox="", auth="oauth",
                credential="", repo="", allow=[], plugins=[], mcp_command="",
-               mcp_args=[], mcp_name="local", compact=False, idle_fast=False)
+               mcp_args=[], mcp_name="local", compact=False, idle_fast=False, tool_policy=None)
 
 
 def validate_profile(value, *, creating=False):
-    if not isinstance(value, dict) or set(value) != set(DEFAULT):
+    if not isinstance(value, dict) or set(value) not in (set(DEFAULT), set(DEFAULT) - {"tool_policy"}):
         raise ValueError("invalid profile fields")
-    p = dict(value)
+    p = dict(DEFAULT, **value)
+    p["tool_policy"] = validate_policy(p["tool_policy"])
     for key in ("name", "transport", "mailbox", "auth", "credential", "repo", "mcp_command", "mcp_name"):
         if not isinstance(p[key], str) or "\0" in p[key] or len(p[key]) > 4096:
             raise ValueError("invalid profile field: " + key)
@@ -76,7 +78,9 @@ def permission_key(p):
     # Tuning and display name do not change exposed capabilities.
     fields = [p["repo"], sorted(p["allow"]), sorted(p["plugins"]),
               p["mcp_command"], p["mcp_args"], p["mcp_name"], p["auth"], p["credential"]]
-    return hashlib.sha256(json.dumps(fields, ensure_ascii=True).encode()).hexdigest()
+    if p.get("tool_policy") is not None:
+        fields.append({"tool_policy": p["tool_policy"]})
+    return hashlib.sha256(json.dumps(fields, ensure_ascii=True, sort_keys=True).encode()).hexdigest()
 
 
 class Profiles:
@@ -141,6 +145,10 @@ def command_args(profile, folder, *, creating=False):
     if p["mcp_command"]:
         args += ["--mcp-command", p["mcp_command"], "--mcp-name", p["mcp_name"]]
         args += ["--mcp-arg=" + item for item in p["mcp_args"]]
+    if p["tool_policy"] is not None:
+        args += ["--tool-policy=" + json.dumps(p["tool_policy"], ensure_ascii=True, sort_keys=True, separators=(",", ":"))]
+        if "ask" in p["tool_policy"].values():
+            args.append("--local-approval")
     if p["compact"]:
         args.append("--compact-sheets")
     if p["idle_fast"]:
