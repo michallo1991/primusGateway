@@ -56,6 +56,30 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(call("wrong", {"count": True}), {"error": "invalid_arguments"})
         self.assertEqual(call("extra", {"count": 2, "unexpected": 1}), {"error": "invalid_arguments"})
 
+    def test_json_schema_union_and_local_refs(self):
+        strict = Registry()
+        schema = {
+            "type": "object",
+            "$defs": {"label": {"type": "string", "minLength": 2}},
+            "properties": {
+                "optional": {"type": ["string", "null"]},
+                "label": {"$ref": "#/$defs/label"},
+            },
+            "required": ["label"],
+            "additionalProperties": False,
+        }
+        strict.add("demo.refs", lambda a: a, "refs", schema, enabled=True, read_only=True)
+        gw = Gateway(strict, ":memory:", "refs")
+        self.addCleanup(gw.close)
+        def call(rid, args):
+            return gw.handle(rid, encode({"op": "tools.call",
+                "args": {"tool": "demo.refs", "arguments": args}}))
+        self.assertEqual(call("valid", {"label": "ok", "optional": None}),
+                         {"result": {"label": "ok", "optional": None}})
+        self.assertEqual(call("short", {"label": "x"}), {"error": "invalid_arguments"})
+        self.assertEqual(call("type", {"label": "ok", "optional": 3}),
+                         {"error": "invalid_arguments"})
+
     def test_invalid_input_is_bounded(self):
         self.assertEqual(self.gateway.handle(None, "{}"), {"error": "invalid_request"})
         self.assertEqual(self.gateway.handle("large", " " * 16001), {"error": "request_too_large"})
