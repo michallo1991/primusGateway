@@ -68,11 +68,11 @@ def poll(session, url, gateway):
     return len(answers)
 
 
-def serve(session, document, gateway, *, once=False):
+def serve(session, document, gateway, *, once=False, stop=None):
     from requests import RequestException
     url = "https://docs.googleapis.com/v1/documents/" + document
     delay = 3
-    while True:
+    while stop is None or not stop():
         try:
             poll(session, url, gateway)
             delay = 3
@@ -87,4 +87,7 @@ def serve(session, document, gateway, *, once=False):
             delay = min(delay * 2, 60)
         if once:
             return
-        time.sleep(delay)
+        for _ in range(delay):
+            if stop is not None and stop():
+                return
+            time.sleep(1)
