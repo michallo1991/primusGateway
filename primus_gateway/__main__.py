@@ -15,6 +15,7 @@ from .google_sheets import SheetsTransport, spreadsheet_id, create_mailbox
 from .google_auth import get_credentials
 from .storage import ensure_private_file
 from .process_lock import process_lock
+from .policy import parse_policy, confirm_locally
 
 
 def _prepare_private_storage(database):
@@ -52,6 +53,9 @@ def main():
     parser.add_argument("--mcp-name", default="local", help="Short MCP server label")
     parser.add_argument("--plugin", action="append", default=[],
                         help="Explicitly load an installed plugin entry point; repeatable")
+    parser.add_argument("--tool-policy", help="Exact-name JSON object: allow, ask or deny; unlisted tools denied")
+    parser.add_argument("--local-approval", action="store_true", help="Open a local approval window for ask tools")
+    parser.add_argument("--list-tools", action="store_true", help="Inspect locally configured tool names and permissions, without Google access")
     parser.add_argument("--list-plugins", action="store_true",
                         help="List installed plugin entry points and exit")
     args = parser.parse_args()
@@ -61,6 +65,12 @@ def main():
         return
     if bool(args.repo) != bool(args.allow):
         parser.error("--repo and explicit --allow patterns must be supplied together")
+    try:
+        policy = parse_policy(args.tool_policy) if args.tool_policy is not None else None
+    except (ValueError, RecursionError):
+        parser.error('invalid --tool-policy JSON')
+    if args.local_approval and policy is None:
+        parser.error('--local-approval requires --tool-policy')
     google_transport = bool(args.document or args.sheets or args.create_sheets)
     if google_transport and (bool(args.key) == bool(args.oauth_client)):
         parser.error("Google transport requires exactly one of --key or --oauth-client")
@@ -109,7 +119,9 @@ def main():
                 or (token_file.exists() and not token_file.is_file())):
             parser.error("keep OAuth client and token files outside the exposed repository")
 
-    registry = Registry()
+    stop = args.stop_file.exists if args.stop_file else None
+    approve = (lambda tool, arguments: confirm_locally(tool, arguments, stop=stop)) if args.local_approval else None
+    registry = Registry(policy=policy, approve=approve)
     if repo_root:
         GitPlugin(repo_root, args.allow).register(registry)
     if args.plugin:
@@ -132,12 +144,19 @@ def main():
 
     gateway = None
     try:
+        if args.list_tools:
+            for name in sorted(registry.tools):
+                print(name + ' = ' + registry.permission(name))
+            return
         try:
             _prepare_private_storage(database)
         except OSError:
             parser.error("local journal directory must be private; choose a new private folder or restrict its permissions")
-        scope = encode([str(repo_root) if repo_root else None, sorted(args.allow), sorted(args.plugin),
-                        [args.mcp_command, args.mcp_arg, args.mcp_name] if args.mcp_command else None])
+        scope_fields = [str(repo_root) if repo_root else None, sorted(args.allow), sorted(args.plugin),
+                        [args.mcp_command, args.mcp_arg, args.mcp_name] if args.mcp_command else None]
+        if policy is not None:
+            scope_fields.append({'tool_policy': policy})
+        scope = encode(scope_fields)
         fingerprint = hashlib.sha256(scope.encode()).hexdigest()
         if google_transport:
             try:
