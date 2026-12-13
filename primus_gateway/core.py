@@ -229,8 +229,28 @@ class Registry:
     def call(self, op, args):
         if op == "system.ping" and not args:
             return {"pong": True, "protocol": 1}
+        if op == "system.capabilities" and not args:
+            return {
+                "protocol": 1,
+                "operations": ["system.ping", "system.capabilities", "tools.list",
+                               "tools.describe", "tools.call", "tools.batch"],
+                "tool_count": sum(1 for _, (_, _, allowed) in self.tools.items() if allowed),
+            }
         if op == "tools.list" and not args:
             return {"tools": [name for name, (_, _, allowed) in sorted(self.tools.items()) if allowed]}
+        if op == "tools.batch" and set(args) == {"calls"}:
+            calls = args["calls"]
+            if not isinstance(calls, list) or not 1 <= len(calls) <= 8:
+                raise ToolError("invalid_arguments")
+            results = []
+            for call in calls:
+                try:
+                    results.append({"result": self.call("tools.call", call)})
+                except ToolError as exc:
+                    results.append({"error": str(exc)})
+                except Exception:
+                    results.append({"error": "tool_failed"})
+            return {"results": results}
         if op == "tools.describe" and set(args) == {"tool"} and isinstance(args["tool"], str):
             entry = self.tools.get(args["tool"])
             if entry and entry[2]:
