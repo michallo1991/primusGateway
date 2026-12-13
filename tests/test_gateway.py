@@ -34,6 +34,14 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(gw.handle("b",raw), {"error":"tool_unavailable"})
         description = gw.handle("describe", encode({"op": "tools.describe", "args": {"tool": "demo.echo"}}))
         self.assertEqual(description["result"]["name"], "demo.echo")
+        caps = gw.handle("caps", encode({"op": "system.capabilities"}))
+        self.assertIn("tools.batch", caps["result"]["operations"])
+        batch = gw.handle("batch", encode({"op": "tools.batch", "args": {"calls": [
+            {"tool": "demo.echo", "arguments": {"value": 2}},
+            {"tool": "demo.write", "arguments": {}},
+        ]}}))
+        self.assertEqual(batch, {"result": {"results": [
+            {"result": {"value": 2}}, {"error": "tool_unavailable"}]}})
 
     def test_duplicate_and_invalid(self):
         self.assertEqual(self.gateway.handle("a",'{"op":"system.ping","op":"tools.list"}'), {"error":"invalid_request"})
