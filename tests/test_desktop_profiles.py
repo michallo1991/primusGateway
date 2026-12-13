@@ -54,6 +54,21 @@ class ProfilesTest(unittest.TestCase):
             self.assertIn(expected, args)
         self.assertNotIn("--sheets", args)
 
+    def test_explicit_policy_changes_require_fresh_mailbox(self):
+        old = dict(self.profile)
+        old.pop("tool_policy")
+        self.assertIsNone(self.store.save(old)["tool_policy"])
+        policy = {"git.head": "allow", "git.read": "ask"}
+        with self.assertRaises(ValueError):
+            self.store.save(dict(self.profile, tool_policy=policy))
+        p = self.store.save(dict(self.profile, name="restricted", mailbox="fresh", tool_policy=policy))
+        args = command_args(p, self.store.runtime("restricted"))
+        self.assertIn('--tool-policy={"git.head":"allow","git.read":"ask"}', args)
+        self.assertIn("--local-approval", args)
+        self.assertEqual(self.store.load("restricted")["tool_policy"], policy)
+        with self.assertRaises(ValueError):
+            self.store.save(dict(p, tool_policy={"git.head": "deny"}))
+
     def test_invalid_profiles(self):
         for changed in (dict(self.profile, name="../escape"), dict(self.profile, name="CON"),
                         dict(self.profile, allow=[]), dict(self.profile, auth="none"),
