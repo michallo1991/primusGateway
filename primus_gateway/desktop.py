@@ -17,6 +17,7 @@ from .google_sheets import spreadsheet_id
 from .process_lock import process_lock
 from .tool_inventory import PolicyEditor, adapter_args
 from .mcp_config import combined_servers, validate_servers, import_config
+from .mcp_secrets import CredentialStore
 
 
 class MCPDialog(simpledialog.Dialog):
@@ -59,6 +60,8 @@ class MCPDialog(simpledialog.Dialog):
                 if args:
                     raise ValueError("HTTP servers do not accept command arguments")
                 candidate = dict(name=name, url=address)
+                if (name, address) == (self.server["name"], self.server.get("url")) and "credential_ref" in self.server:
+                    candidate["credential_ref"] = self.server["credential_ref"]
             else:
                 candidate = dict(name=name, command=address, args=args)
             self.candidate = validate_servers([candidate])[0]
@@ -172,16 +175,19 @@ class Panel:
         ttk.Label(mcp_tab, text="Add trusted executables or endpoint URLs, or import a compatible JSON configuration. "
                   "Import does not run servers. Up to six per profile. No secrets in command arguments.",
                   wraplength=680).pack(anchor="w", pady=6)
-        self.mcp_tree = ttk.Treeview(mcp_tab, columns=("command",), show="tree headings", selectmode="browse", height=8)
+        self.mcp_tree = ttk.Treeview(mcp_tab, columns=("command", "auth"), show="tree headings", selectmode="browse", height=8)
         self.mcp_tree.heading("#0", text="Server")
         self.mcp_tree.heading("command", text="Executable / endpoint")
         self.mcp_tree.column("#0", width=150)
-        self.mcp_tree.column("command", width=480)
+        self.mcp_tree.column("command", width=400)
+        self.mcp_tree.heading("auth", text="Auth")
+        self.mcp_tree.column("auth", width=80)
         self.mcp_tree.pack(fill="both", expand=True, pady=4)
         mcp_buttons = ttk.Frame(mcp_tab)
         mcp_buttons.pack(fill="x", pady=5)
         for label, callback in [("Add", self.add_mcp), ("Edit", self.edit_mcp),
-                                ("Remove", self.remove_mcp), ("Import JSON…", self.import_mcp)]:
+                                ("Remove", self.remove_mcp), ("Import JSON…", self.import_mcp),
+                                ("Set token…", self.set_mcp_token), ("Detach token", self.detach_mcp_token)]:
             button = ttk.Button(mcp_buttons, text=label, command=callback)
             button.pack(side="left", padx=3)
             self.editors.append((button, "normal"))
@@ -273,9 +279,9 @@ class Panel:
         self.mcp_tree.delete(*self.mcp_tree.get_children())
         if self.mcp_primary:
             self.mcp_tree.insert("", "end", iid="primary", text=self.mcp_primary["name"],
-                                 values=(self.mcp_primary["command"],))
+                                 values=(self.mcp_primary["command"], "—"))
         for index, server in enumerate(self.mcp_extras):
-            self.mcp_tree.insert("", "end", iid=str(index), text=server["name"], values=(server.get("url", server.get("command")),))
+            self.mcp_tree.insert("", "end", iid=str(index), text=server["name"], values=(server.get("url", server.get("command")), "Bearer" if "credential_ref" in server else "none"))
 
     def change_mcp(self, primary, extras):
         if self.running:
@@ -341,6 +347,65 @@ class Panel:
         else:
             del extras[int(key)]
             self.change_mcp(self.mcp_primary, extras)
+
+    def selected_http(self):
+        chosen = self.mcp_tree.selection()
+        if self.running or not chosen or chosen[0] == "primary":
+            return None
+        index = int(chosen[0])
+        server = self.mcp_extras[index]
+        if "url" not in server:
+            return None
+        return index, server
+
+    def set_mcp_token(self):
+        chosen = self.selected_http()
+        if chosen is None:
+            messagebox.showinfo("MCP authentication", "Select an HTTPS server.")
+            return
+        index, server = chosen
+        if not server["url"].startswith("https://"):
+            messagebox.showerror("MCP authentication", "Bearer credentials require HTTPS.")
+            return
+        if not messagebox.askyesno("MCP authentication",
+                "Store a new token in the system credential store for " + server["name"] + "?\n"
+                "A new credential reference requires a new profile and private mailbox. "
+                "The old reference is not revoked."):
+            return
+        token = simpledialog.askstring("Bearer token", "Token for " + server["name"], show="*", parent=self.root)
+        if token is None:
+            return
+        store, reference = None, None
+        attached = False
+        try:
+            store = CredentialStore()
+            reference = store.create(server["name"], server["url"], token)
+            extras = list(self.mcp_extras)
+            extras[index] = dict(server, credential_ref=reference)
+            attached = self.change_mcp(self.mcp_primary, extras)
+            if attached:
+                self.status.set("Credential stored — save a new profile and discover tools")
+        except (ValueError, RuntimeError, OSError) as exc:
+            messagebox.showerror("MCP authentication", str(exc))
+        finally:
+            token = None
+            if store is not None and reference and not attached:
+                try:
+                    store.delete(server["name"], server["url"], reference)
+                except RuntimeError:
+                    messagebox.showwarning("MCP authentication", "Unused reference remains in the OS credential store.")
+
+    def detach_mcp_token(self):
+        chosen = self.selected_http()
+        if chosen is None or "credential_ref" not in chosen[1]:
+            return
+        index, server = chosen
+        if not messagebox.askyesno("MCP authentication", "Detach this credential from the edited profile? "
+                                  "The OS credential remains available to other profiles."):
+            return
+        extras = list(self.mcp_extras)
+        extras[index] = {key: value for key, value in server.items() if key != "credential_ref"}
+        self.change_mcp(self.mcp_primary, extras)
 
     def import_mcp(self):
         if self.running:
