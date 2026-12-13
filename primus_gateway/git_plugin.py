@@ -169,15 +169,19 @@ class GitPlugin:
         merge_base = self.git("merge-base", base, sha).decode().strip()
         if merge_base != base:
             raise ToolError("base_not_ancestor")
+        base_files = {entry[0]: entry[2] for entry in self.entries(base)}
+        head_files = {entry[0]: entry[2] for entry in self.entries(sha)}
         if path is None:
-            paths = sorted({entry[0] for entry in self.entries(base)}
-                           | {entry[0] for entry in self.entries(sha)})
+            paths = sorted(set(base_files) | set(head_files))
             if len(paths) > 50:
                 raise ToolError("too_many_paths")
         else:
             paths = [path]
         if not paths:
             return {"base": base, "sha": sha, "files": 0, "diff": "", "truncated": False}
+        total_bytes = sum(base_files.get(item, 0) + head_files.get(item, 0) for item in paths)
+        if total_bytes > 2_000_000:
+            raise ToolError("diff_too_large")
         pathspecs = [":(literal)" + item for item in paths]
         raw = self.git(
             "diff", "--no-ext-diff", "--no-textconv",
