@@ -22,10 +22,14 @@ def validate_servers(value):
         name = server.get("name")
         if not isinstance(name, str) or not NAME.fullmatch(name):
             raise ValueError("invalid MCP server name")
-        if set(server) == {"name", "url"}:
+        if set(server) in ({"name", "url"}, {"name", "url", "credential_ref"}):
             from .mcp_http import endpoint
             endpoint(server["url"])
             candidate = dict(name=name, url=server["url"])
+            if "credential_ref" in server:
+                from .mcp_secrets import account
+                account(name, server["url"], server["credential_ref"])
+                candidate["credential_ref"] = server["credential_ref"]
         elif set(server) == {"name", "command", "args"}:
             command, args = server["command"], server["args"]
             if (not isinstance(command, str) or not command.strip() or len(command) > 4096
@@ -94,22 +98,35 @@ def import_config(raw):
 
 class MCPPool:
     """All-or-nothing startup. Close every started client on failure."""
-    def __init__(self, servers, factory=None, http_factory=None):
+    def __init__(self, servers, factory=None, http_factory=None, credential_store=None):
         from .mcp import MCPStdioClient
         from .mcp_http import MCPHttpClient
         self.servers = validate_servers(servers)
         self.factory = factory or MCPStdioClient
         self.http_factory = http_factory or MCPHttpClient
         self.clients = []
+        self.credential_store = credential_store
 
     def start(self, registry):
         if self.clients:
             raise RuntimeError("MCP pool already started")
         original = dict(registry.tools)
         try:
+            # Preflight all references before starting any adapters. No token
+            # is passed to the subprocess environment or argument list.
+            tokens = {}
+            if any("credential_ref" in server for server in self.servers):
+                from .mcp_secrets import CredentialStore
+                store = self.credential_store if self.credential_store is not None else CredentialStore()
+                for server in self.servers:
+                    if "credential_ref" in server:
+                        tokens[server["name"]] = store.get(server["name"], server["url"], server["credential_ref"])
             for server in self.servers:
-                client = (self.http_factory(server["url"], name=server["name"]) if "url" in server else
-                          self.factory([server["command"], *server["args"]], name=server["name"]))
+                if "url" in server:
+                    options = {"bearer": tokens[server["name"]]} if server["name"] in tokens else {}
+                    client = self.http_factory(server["url"], name=server["name"], **options)
+                else:
+                    client = self.factory([server["command"], *server["args"]], name=server["name"])
                 self.clients.append(client)
                 client.start()
                 client.register(registry)
