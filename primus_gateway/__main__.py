@@ -87,9 +87,9 @@ def main():
         except OSError:
             parser.error("Google OAuth desktop-client file does not exist")
         token_file = (args.token_file or (Path.home() / ".universal-gateway" / "token.json")).expanduser().resolve()
-        if (not oauth_client.is_file() or not token_file.is_relative_to(Path.home().resolve())
+        if (not oauth_client.is_file()
                 or (repo_root and (oauth_client.is_relative_to(repo_root) or token_file.is_relative_to(repo_root)))
-                or token_file == database):
+                or token_file == database or token_file == oauth_client):
             parser.error("keep OAuth client and token files outside the exposed repository")
 
     registry = Registry()
@@ -126,9 +126,12 @@ def main():
                 from google.auth.transport.requests import AuthorizedSession
             except ImportError:
                 parser.error('install Google Docs dependencies with: pip install "primus-gateway[docs]"')
-            credentials = get_credentials(
-                service_account=key, oauth_client=oauth_client, token_file=token_file
-            )
+            try:
+                credentials = get_credentials(
+                    service_account=key, oauth_client=oauth_client, token_file=token_file
+                )
+            except (RuntimeError, ValueError, OSError) as exc:
+                parser.error(str(exc))
             with AuthorizedSession(credentials) as session:
                 serve(session, args.document, gateway, once=args.once)
         else:
