@@ -1,5 +1,6 @@
 """Standalone Tk desktop panel. The existing CLI remains the worker."""
 import os
+import json
 from pathlib import Path
 import queue
 import secrets
@@ -14,6 +15,7 @@ from .profiles import Profiles, DEFAULT, validate_profile, command_args
 from .plugins import discover_plugins
 from .google_sheets import spreadsheet_id
 from .process_lock import process_lock
+from .policy import parse_policy
 
 
 class Panel:
@@ -26,7 +28,7 @@ class Panel:
         self.current = None
         self.vars = {key: (tk.BooleanVar(value=value) if isinstance(value, bool)
                           else tk.StringVar(value=value))
-                     for key, value in DEFAULT.items() if not isinstance(value, list)}
+                     for key, value in DEFAULT.items() if not isinstance(value, list) and key != "tool_policy"}
         self.status = tk.StringVar(value="Stopped")
         self.profile_choice = tk.StringVar()
         root.title("Primus Gateway")
@@ -49,10 +51,11 @@ class Panel:
         tabs.pack(fill="both", expand=True, pady=8)
         general = ttk.Frame(tabs, padding=12)
         tools = ttk.Frame(tabs, padding=12)
+        policy_tab = ttk.Frame(tabs, padding=12)
         advanced = ttk.Frame(tabs, padding=12)
         diagnostic = ttk.Frame(tabs, padding=12)
         for tab, label in [(general, "Connection"), (tools, "Tools & permissions"),
-                           (advanced, "Advanced"), (diagnostic, "Log")]:
+                           (policy_tab, "Tool policy"), (advanced, "Advanced"), (diagnostic, "Log")]:
             tabs.add(tab, text=label)
         self.tabs, self.diagnostic = tabs, diagnostic
         self.editors = []
@@ -71,6 +74,15 @@ class Panel:
         self.plugins = self.lines(tools, "Enabled installed plugins — one name per line", height=3)
         ttk.Label(tools, text="Installed: " + (", ".join(sorted(discover_plugins())) or "none"),
                   wraplength=680).pack(anchor="w", pady=4)
+        ttk.Label(policy_tab, text="Explicit tool policy", font=("TkDefaultFont", 14, "bold")).pack(anchor="w")
+        ttk.Label(policy_tab, text="Leave blank to keep legacy access to explicitly enabled read-only tools. "
+                  "Enter a JSON object to restrict exact tool names; unlisted tools are denied. "
+                  "Ask opens a local approval window for one invocation. Write tools remain disabled.",
+                  wraplength=680).pack(anchor="w", pady=6)
+        self.tool_policy = self.lines(policy_tab, "Example: {\"git.head\": \"allow\", \"git.read\": \"ask\", \"git.search\": \"deny\"}", height=8)
+        ttk.Label(policy_tab, text="{} denies every tool. A permission change requires a new profile and private mailbox. "
+                  "To inspect names, use the local CLI --list-tools with the configured adapters.",
+                  wraplength=680).pack(anchor="w", pady=6)
         self.field(advanced, "MCP executable (optional, trusted code)", "mcp_command", browse="file")
         self.field(advanced, "MCP server label", "mcp_name")
         self.mcp_args = self.lines(advanced, "MCP arguments — one argument per line", height=4)
@@ -130,6 +142,8 @@ class Panel:
         value = {key: var.get() for key, var in self.vars.items()}
         for key in ("allow", "plugins", "mcp_args"):
             value[key] = [line for line in getattr(self, key).get("1.0", "end-1c").splitlines() if line.strip()]
+        raw = self.tool_policy.get("1.0", "end-1c").strip()
+        value["tool_policy"] = parse_policy(raw) if raw else None
         return value
 
     def fill(self, value):
@@ -139,6 +153,9 @@ class Panel:
             widget = getattr(self, key)
             widget.delete("1.0", "end")
             widget.insert("1.0", "\n".join(value[key]))
+        self.tool_policy.delete("1.0", "end")
+        if value.get("tool_policy") is not None:
+            self.tool_policy.insert("1.0", json.dumps(value["tool_policy"], indent=2, sort_keys=True))
 
     def new(self):
         if not self.running:
@@ -187,6 +204,7 @@ class Panel:
                 "Selected Git paths: " + (", ".join(p["allow"]) or "none") +
                 "\nPlugins: " + (", ".join(p["plugins"]) or "none") +
                 "\nMCP: " + (p["mcp_command"] or "disabled") +
+                "\nTool policy: " + ("legacy read-only" if p["tool_policy"] is None else json.dumps(p["tool_policy"], sort_keys=True)) +
                 "\nContinue with these local permissions?"):
                 return
             if not creating:
