@@ -11,6 +11,7 @@ from .git_plugin import GitPlugin
 from .mcp import MCPStdioClient
 from .plugins import discover_plugins, load_plugins
 from .google_docs import document_id, serve
+from .google_auth import get_credentials
 
 
 def _prepare_private_storage(database):
@@ -31,7 +32,11 @@ def main():
                         default=Path.home() / ".universal-gateway" / "rpc.sqlite3")
     parser.add_argument("--document", type=document_id)
     parser.add_argument("--key", type=Path,
-                        help="Local service-account JSON (Docs transport only)")
+                        help="Service-account JSON (alternative Docs authentication)")
+    parser.add_argument("--oauth-client", type=Path,
+                        help="Google OAuth desktop-client JSON (Docs transport only)")
+    parser.add_argument("--token-file", type=Path,
+                        help="Private OAuth token cache; defaults under the user profile")
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--mcp-command", help="Configured local MCP server executable")
     parser.add_argument("--mcp-arg", action="append", default=[],
@@ -48,8 +53,12 @@ def main():
         return
     if bool(args.repo) != bool(args.allow):
         parser.error("--repo and explicit --allow patterns must be supplied together")
-    if bool(args.document) != bool(args.key):
-        parser.error("--document and --key must be supplied together")
+    if args.document and (bool(args.key) == bool(args.oauth_client)):
+        parser.error("--document requires exactly one of --key or --oauth-client")
+    if not args.document and (args.key or args.oauth_client or args.token_file):
+        parser.error("Google authentication options require --document")
+    if args.token_file and not args.oauth_client:
+        parser.error("--token-file requires --oauth-client")
     if args.once and not args.document:
         parser.error("--once requires --document")
     if args.mcp_arg and not args.mcp_command:
@@ -61,6 +70,8 @@ def main():
         parser.error("keep the journal outside the exposed repository")
 
     key = None
+    oauth_client = None
+    token_file = None
     if args.key:
         try:
             key = args.key.expanduser().resolve(strict=True)
@@ -70,6 +81,16 @@ def main():
             parser.error("keep a valid service-account key outside the exposed repository")
         if os.name != "nt" and stat.S_IMODE(key.stat().st_mode) & 0o077:
             parser.error("service-account key permissions must be restricted (chmod 600)")
+    if args.oauth_client:
+        try:
+            oauth_client = args.oauth_client.expanduser().resolve(strict=True)
+        except OSError:
+            parser.error("Google OAuth desktop-client file does not exist")
+        token_file = (args.token_file or (Path.home() / ".universal-gateway" / "token.json")).expanduser().resolve()
+        if (not oauth_client.is_file() or not token_file.is_relative_to(Path.home().resolve())
+                or (repo_root and (oauth_client.is_relative_to(repo_root) or token_file.is_relative_to(repo_root)))
+                or token_file == database):
+            parser.error("keep OAuth client and token files outside the exposed repository")
 
     registry = Registry()
     if repo_root:
@@ -103,11 +124,10 @@ def main():
         if args.document:
             try:
                 from google.auth.transport.requests import AuthorizedSession
-                from google.oauth2.service_account import Credentials
             except ImportError:
                 parser.error('install Google Docs dependencies with: pip install "primus-gateway[docs]"')
-            credentials = Credentials.from_service_account_file(
-                str(key), scopes=["https://www.googleapis.com/auth/documents"]
+            credentials = get_credentials(
+                service_account=key, oauth_client=oauth_client, token_file=token_file
             )
             with AuthorizedSession(credentials) as session:
                 serve(session, args.document, gateway, once=args.once)
