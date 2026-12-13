@@ -42,6 +42,7 @@ def main():
     parser.add_argument("--token-file", type=Path,
                         help="Private OAuth token cache; defaults under the user profile")
     parser.add_argument("--once", action="store_true")
+    parser.add_argument("--compact-sheets", action="store_true", help="Use larger Unicode response cells (experimental)")
     parser.add_argument("--mcp-command", help="Configured local MCP server executable")
     parser.add_argument("--mcp-arg", action="append", default=[],
                         help="Argument for the configured MCP server; repeatable")
@@ -62,6 +63,8 @@ def main():
         parser.error("Google transport requires exactly one of --key or --oauth-client")
     if not google_transport and (args.key or args.oauth_client or args.token_file):
         parser.error("Google authentication options require a Google transport")
+    if args.compact_sheets and not (args.sheets or args.create_sheets):
+        parser.error("--compact-sheets requires a Sheets transport")
     if args.create_sheets and not args.oauth_client:
         parser.error("--create-sheets requires --oauth-client")
     if args.token_file and not args.oauth_client:
@@ -154,7 +157,8 @@ def main():
                 channel = ("sheets:" + args.sheets if args.sheets else "docs:" + args.document) + ":" + fingerprint
                 gateway = Gateway(registry, database, channel)
                 if args.sheets:
-                    SheetsTransport(session, args.sheets).serve(gateway, once=args.once)
+                    SheetsTransport(session, args.sheets, compact=args.compact_sheets,
+                                    report=lambda line: print(line, flush=True)).serve(gateway, once=args.once)
                 else:
                     serve(session, args.document, gateway, once=args.once)
         else:
