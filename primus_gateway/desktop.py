@@ -15,7 +15,7 @@ from .profiles import Profiles, DEFAULT, validate_profile, command_args
 from .plugins import discover_plugins
 from .google_sheets import spreadsheet_id
 from .process_lock import process_lock
-from .policy import parse_policy
+from .tool_inventory import PolicyEditor, adapter_args
 
 
 class Panel:
@@ -23,6 +23,8 @@ class Panel:
         self.root, self.store = root, store
         self.events = queue.Queue()
         self.running = False
+        self.scanning = False
+        self.policy_editor = PolicyEditor({})
         self.stop_file = None
         self.closing = False
         self.current = None
@@ -74,15 +76,42 @@ class Panel:
         self.plugins = self.lines(tools, "Enabled installed plugins — one name per line", height=3)
         ttk.Label(tools, text="Installed: " + (", ".join(sorted(discover_plugins())) or "none"),
                   wraplength=680).pack(anchor="w", pady=4)
-        ttk.Label(policy_tab, text="Explicit tool policy", font=("TkDefaultFont", 14, "bold")).pack(anchor="w")
-        ttk.Label(policy_tab, text="Leave blank to keep legacy access to explicitly enabled read-only tools. "
-                  "Enter a JSON object to restrict exact tool names; unlisted tools are denied. "
-                  "Ask opens a local approval window for one invocation. Write tools remain disabled.",
-                  wraplength=680).pack(anchor="w", pady=6)
-        self.tool_policy = self.lines(policy_tab, "Example: {\"git.head\": \"allow\", \"git.read\": \"ask\", \"git.search\": \"deny\"}", height=8)
-        ttk.Label(policy_tab, text="{} denies every tool. A permission change requires a new profile and private mailbox. "
-                  "To inspect names, use the local CLI --list-tools with the configured adapters.",
-                  wraplength=680).pack(anchor="w", pady=6)
+        self.policy_status = tk.StringVar()
+        ttk.Label(policy_tab, textvariable=self.policy_status, wraplength=680).pack(anchor="w", pady=4)
+        toolbar = ttk.Frame(policy_tab)
+        toolbar.pack(fill="x", pady=4)
+        self.scan_button = ttk.Button(toolbar, text="Discover tools", command=self.scan_tools)
+        self.scan_button.pack(side="left")
+        self.restrict_button = ttk.Button(toolbar, text="Restrict all", command=self.restrict_tools)
+        self.restrict_button.pack(side="left", padx=4)
+        self.legacy_button = ttk.Button(toolbar, text="Legacy access", command=self.legacy_tools)
+        self.legacy_button.pack(side="left")
+        tree_frame = ttk.Frame(policy_tab)
+        tree_frame.pack(fill="both", expand=True, pady=4)
+        self.tool_tree = ttk.Treeview(tree_frame, columns=("state", "effective", "saved"), show="tree headings", selectmode="browse", height=7)
+        for column, heading, width in [("#0", "Tool", 240), ("state", "Availability", 120),
+                                       ("effective", "Effective", 85), ("saved", "Saved rule", 85)]:
+            self.tool_tree.heading(column, text=heading)
+            self.tool_tree.column(column, width=width, minwidth=65)
+        scroll = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tool_tree.yview)
+        self.tool_tree.configure(yscrollcommand=scroll.set)
+        self.tool_tree.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        controls = ttk.Frame(policy_tab)
+        controls.pack(fill="x", pady=4)
+        ttk.Label(controls, text="Selected tool:").pack(side="left")
+        self.mode = tk.StringVar(value="deny")
+        self.mode_choice = ttk.Combobox(controls, textvariable=self.mode, values=("allow", "ask", "deny"), state="readonly", width=10)
+        self.mode_choice.pack(side="left", padx=6)
+        self.apply_mode = ttk.Button(controls, text="Apply", command=self.change_tool_mode)
+        self.apply_mode.pack(side="left")
+        self.tool_tree.bind("<<TreeviewSelect>>", self.select_tool)
+        self.editors.extend([(self.scan_button, "normal"), (self.restrict_button, "normal"),
+                             (self.legacy_button, "normal"), (self.mode_choice, "readonly"), (self.apply_mode, "normal")])
+        ttk.Label(policy_tab, text="Discovery starts configured trusted adapters, not tool calls. "
+                  "New tools are denied in explicit mode. Write tools stay blocked. "
+                  "Changing permissions requires a new profile and private mailbox.",
+                  wraplength=680).pack(anchor="w", pady=4)
         self.field(advanced, "MCP executable (optional, trusted code)", "mcp_command", browse="file")
         self.field(advanced, "MCP server label", "mcp_name")
         self.mcp_args = self.lines(advanced, "MCP arguments — one argument per line", height=4)
@@ -107,6 +136,7 @@ class Panel:
         ttk.Button(buttons, text="Open mailbox", command=self.open_mailbox).pack(side="right", padx=4)
         ttk.Button(buttons, text="Copy link", command=self.copy_link).pack(side="right")
         self.reload()
+        self.refresh_tools()
         self.drain()
 
     def field(self, parent, label, key, *, choices=None, browse=None):
@@ -142,8 +172,8 @@ class Panel:
         value = {key: var.get() for key, var in self.vars.items()}
         for key in ("allow", "plugins", "mcp_args"):
             value[key] = [line for line in getattr(self, key).get("1.0", "end-1c").splitlines() if line.strip()]
-        raw = self.tool_policy.get("1.0", "end-1c").strip()
-        value["tool_policy"] = parse_policy(raw) if raw else None
+        policy = self.policy_editor.policy
+        value["tool_policy"] = None if policy is None else dict(policy)
         return value
 
     def fill(self, value):
@@ -153,13 +183,90 @@ class Panel:
             widget = getattr(self, key)
             widget.delete("1.0", "end")
             widget.insert("1.0", "\n".join(value[key]))
-        self.tool_policy.delete("1.0", "end")
-        if value.get("tool_policy") is not None:
-            self.tool_policy.insert("1.0", json.dumps(value["tool_policy"], indent=2, sort_keys=True))
+        self.policy_editor = PolicyEditor(value.get("tool_policy"))
+        self.refresh_tools()
+
+    def refresh_tools(self):
+        tree = self.tool_tree
+        chosen = tree.selection()
+        tree.delete(*tree.get_children())
+        for name, state, effective, saved in self.policy_editor.rows():
+            tree.insert("", "end", iid=name, text=name, values=(state, effective, saved))
+        if chosen and tree.exists(chosen[0]):
+            tree.selection_set(chosen[0])
+        mode = "Legacy read-only access" if self.policy_editor.policy is None else "Explicit policy — unlisted tools denied"
+        suffix = " | Discovery snapshot — refresh after changing adapters" if self.policy_editor.source is not None else " | Discover tools to inspect available permissions"
+        self.policy_status.set(mode + suffix)
+        self.select_tool()
+
+    def select_tool(self, _event=None):
+        chosen = self.tool_tree.selection()
+        if chosen:
+            self.mode.set(self.tool_tree.item(chosen[0], "values")[1])
+
+    def restrict_tools(self):
+        if self.running:
+            return
+        if messagebox.askyesno("Restrict tools", "Deny every tool until you explicitly grant access?"):
+            self.policy_editor.policy = {}
+            self.refresh_tools()
+
+    def legacy_tools(self):
+        if self.running or self.policy_editor.policy is None:
+            return
+        if messagebox.askyesno("Legacy access", "Allow every enabled read-only tool, including newly discovered tools?"):
+            self.policy_editor.policy = None
+            self.refresh_tools()
+
+    def discovery_source(self):
+        value = self.form()
+        name = value["name"].strip().lower()
+        from .profiles import NAME
+        import re
+        if not NAME.fullmatch(name) or re.fullmatch(r"(?:con|prn|aux|nul|com[0-9]|lpt[0-9])", name):
+            raise ValueError("enter a valid profile name before discovery")
+        if value["repo"]:
+            value["repo"] = str(Path(value["repo"]).expanduser().resolve(strict=True))
+        return (name, *adapter_args(value))
+
+    def change_tool_mode(self):
+        if self.running or not self.tool_tree.selection():
+            return
+        try:
+            self.policy_editor.set_mode(self.tool_tree.selection()[0], self.mode.get(), self.discovery_source())
+            self.refresh_tools()
+        except (ValueError, OSError) as exc:
+            messagebox.showerror("Tool policy", str(exc))
+
+    def scan_tools(self):
+        if self.running:
+            return
+        try:
+            source = self.discovery_source()
+            folder = self.store.runtime(source[0])
+        except (ValueError, OSError) as exc:
+            messagebox.showerror("Discovery", str(exc))
+            return
+        if not messagebox.askyesno("Discover tools", "Start the configured trusted plugins and MCP server for local discovery? No Google credentials or tool calls are sent by the gateway."):
+            return
+        self.scanning = True
+        self.set_running(True)
+        self.stop_button.configure(state="disabled")
+        self.status.set("Discovering local tools…")
+
+        def worker():
+            try:
+                result = subprocess.run([sys.executable, "-u", "-m", "primus_gateway", "--list-tools-json", *source[1:]],
+                    cwd=folder, env=dict(os.environ, PYTHONUTF8="1"), stdin=subprocess.DEVNULL,
+                    capture_output=True, text=True, encoding="utf-8", timeout=150, check=True)
+                self.events.put(("discovery", source, result.stdout, None))
+            except (OSError, UnicodeError, subprocess.SubprocessError) as exc:
+                self.events.put(("discovery", source, None, type(exc).__name__))
+        threading.Thread(target=worker, daemon=True).start()
 
     def new(self):
         if not self.running:
-            self.fill(DEFAULT)
+            self.fill(dict(DEFAULT, tool_policy={}))
             self.profile_choice.set("")
 
     def load(self):
@@ -257,6 +364,23 @@ class Panel:
         try:
             while True:
                 event = self.events.get_nowait()
+                if event[0] == "discovery":
+                    _, source, raw, error = event
+                    self.scanning = False
+                    self.set_running(False)
+                    try:
+                        if error:
+                            raise ValueError("Discovery failed: " + error)
+                        self.policy_editor.scan(raw, source)
+                        self.refresh_tools()
+                        self.status.set("Discovery complete — " + str(len(self.policy_editor.found)) + " tools")
+                    except (ValueError, RecursionError) as exc:
+                        self.policy_editor.found = {}
+                        self.policy_editor.source = None
+                        self.refresh_tools()
+                        self.status.set("Discovery failed — no new permissions granted")
+                        messagebox.showerror("Discovery", str(exc))
+                    continue
                 if event[0] == "line":
                     self.append(event[1])
                     if event[1].startswith("Worker started;") and not self.stop_file.exists():
@@ -311,6 +435,9 @@ class Panel:
             messagebox.showerror("Mailbox", str(exc))
 
     def close(self):
+        if self.scanning:
+            messagebox.showinfo("Discovery", "Local discovery is still running.")
+            return
         if self.running:
             if messagebox.askyesno("Exit", "Stop the gateway and close after the current operation?"):
                 self.closing = True
