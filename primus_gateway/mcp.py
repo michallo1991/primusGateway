@@ -46,17 +46,20 @@ class MCPStdioClient:
         except OSError:
             raise RuntimeError("could not start configured MCP server") from None
         threading.Thread(target=self._reader, daemon=True, name="primus-mcp-reader").start()
-        initialized = self._request("initialize", {
-            "protocolVersion": PROTOCOL_VERSION,
-            "capabilities": {},
-            "clientInfo": {"name": "Primus Gateway", "version": "0.1.0"},
-        })
-        if not isinstance(initialized, dict) or initialized.get("protocolVersion") != PROTOCOL_VERSION:
+        try:
+            initialized = self._request("initialize", {
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": {"name": "Primus Gateway", "version": "0.1.0"},
+            })
+            if not isinstance(initialized, dict) or initialized.get("protocolVersion") != PROTOCOL_VERSION:
+                raise RuntimeError("MCP server negotiated an unsupported protocol version")
+            self._notify("notifications/initialized", {})
+            self.tools = self._list_tools()
+            return self
+        except Exception:
             self.close()
-            raise RuntimeError("MCP server negotiated an unsupported protocol version")
-        self._notify("notifications/initialized", {})
-        self.tools = self._list_tools()
-        return self
+            raise
 
     def _reader(self):
         try:
