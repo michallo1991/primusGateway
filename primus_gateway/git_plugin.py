@@ -180,7 +180,7 @@ class GitPlugin:
             return {"base": base, "sha": sha, "files": 0, "diff": "", "truncated": False}
         pathspecs = [":(literal)" + item for item in paths]
         raw = self.git(
-            "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv",
+            "diff", "--no-ext-diff", "--no-textconv",
             "--no-color", "--no-renames", "--unified=2", base, sha, "--", *pathspecs,
         ).decode("utf-8", "replace")
         return {"base": base, "sha": sha, "files": len(paths),
