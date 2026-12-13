@@ -102,25 +102,32 @@ class MCPStdioClient:
                 try:
                     line = self.messages.get(timeout=self.timeout)
                 except queue.Empty:
+                    self.close()
                     raise ToolError("mcp_timeout") from None
                 if line is None:
+                    self.close()
                     raise ToolError("mcp_disconnected")
                 if isinstance(line, ToolError):
+                    self.close()
                     raise line
                 try:
                     message = json.loads(line, object_pairs_hook=unique)
                 except (ValueError, RecursionError):
+                    self.close()
                     raise ToolError("mcp_protocol_error") from None
                 if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
+                    self.close()
                     raise ToolError("mcp_protocol_error")
                 # Notifications are legal while a request is outstanding.
                 if "id" not in message:
                     continue
                 if message.get("id") != request_id:
+                    self.close()
                     raise ToolError("mcp_protocol_error")
                 if "error" in message:
                     raise ToolError("mcp_request_failed")
                 if "result" not in message:
+                    self.close()
                     raise ToolError("mcp_protocol_error")
                 return message["result"]
 
