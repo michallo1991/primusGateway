@@ -1,4 +1,4 @@
-"""Restricted Streamable HTTP MCP (2025-03-26 handshake; no remote auth)."""
+"""Restricted Streamable HTTP MCP (2025-03-26 handshake; optional Bearer auth)."""
 import http.client
 import json
 import re
@@ -27,8 +27,14 @@ def endpoint(value):
 
 
 class MCPHttpClient(MCPTools):
-    def __init__(self, url, *, name="local", timeout=20):
+    def __init__(self, url, *, name="local", timeout=20, bearer=None):
         self.url = endpoint(url)
+        if bearer is not None:
+            from .mcp_secrets import validate_token
+            if self.url.scheme != "https":
+                raise ValueError("Bearer credentials require HTTPS")
+            validate_token(bearer)
+        self._bearer = bearer
         if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", name):
             raise ValueError("invalid MCP server name")
         self.name = name.lower()
@@ -40,8 +46,8 @@ class MCPHttpClient(MCPTools):
         self.tools = []
 
     def start(self):
-        if self.active:
-            raise RuntimeError("MCP client already started")
+        if self.active or self.next_id != 1:
+            raise RuntimeError("MCP client cannot be restarted; create a new client")
         self.active = True
         try:
             deadline = time.monotonic() + self.timeout
@@ -68,6 +74,8 @@ class MCPHttpClient(MCPTools):
     def _exchange(self, method, message, deadline, *, notification=False):
         headers = {"Accept": "application/json, text/event-stream",
                    "MCP-Protocol-Version": PROTOCOL_VERSION}
+        if self._bearer is not None:
+            headers["Authorization"] = "Bearer " + self._bearer
         if self.session_id:
             headers["Mcp-Session-Id"] = self.session_id
         body = None
@@ -90,7 +98,7 @@ class MCPHttpClient(MCPTools):
                 if method == "DELETE":
                     return None
                 if response.status in (401, 403):
-                    raise ToolError("mcp_auth_required")
+                    raise ToolError("mcp_auth_rejected" if self._bearer is not None else "mcp_auth_required")
                 if response.status == 404:
                     raise ToolError("mcp_disconnected")
                 if notification:
@@ -183,8 +191,13 @@ class MCPHttpClient(MCPTools):
             request_id = self.next_id
             self.next_id += 1
             try:
-                return self._exchange("POST", {"jsonrpc": "2.0", "id": request_id,
+                result = self._exchange("POST", {"jsonrpc": "2.0", "id": request_id,
                     "method": method, "params": params}, deadline)
+                # Refuse a literal echoed credential rather than expose it via
+                # discovery or a journaled tool result. Not a DLP sandbox.
+                if self._bearer is not None and self._bearer in encode(result):
+                    raise ToolError("mcp_sensitive_response")
+                return result
             except ToolError as exc:
                 if exc.code != "mcp_request_failed":
                     # Never reconnect or repeat an uncertain invocation automatically.
@@ -200,3 +213,4 @@ class MCPHttpClient(MCPTools):
             except Exception:
                 pass
         self.session_id = None
+        self._bearer = None
