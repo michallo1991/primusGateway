@@ -14,8 +14,11 @@ Security model:
   ``MAX_RESPONSE``; oversized bodies are rejected before the journal.
 - Errors carry small machine-readable codes; paths, tracebacks and tokens are
   never logged or returned.
-- The server binds to loopback by default; TLS is opt-in via certificates,
-  otherwise terminate HTTPS with a reverse proxy.
+- The server binds to loopback by default. A non-loopback bind requires TLS
+  (the CLI refuses it otherwise); behind a reverse proxy keep the listener on
+  loopback and terminate HTTPS at the proxy.
+- Each connection has a read timeout, so a stalled client cannot hold the
+  single-threaded server.
 """
 import hmac
 import json
@@ -331,6 +334,9 @@ class RestGateway:
 
 class RestRequestHandler(BaseHTTPRequestHandler):
     server_version = "PrimusGatewayREST"
+    # Socket timeout for reading the request line, headers and body, so a
+    # stalled client cannot block the single-threaded server indefinitely.
+    timeout = 15
     sys_version = ""
 
     def do_GET(self):
@@ -358,11 +364,13 @@ class RestRequestHandler(BaseHTTPRequestHandler):
                 if size > MAX_REQUEST:
                     raise ApiError(413, "request_too_large", "body exceeds the size limit")
                 body = self.rfile.read(size) if size else b""
+                if len(body) != size:
+                    raise ApiError(400, "invalid_request", "truncated request body")
             headers = {key.title(): value for key, value in self.headers.items()}
             status, payload = self.server.rest.handle_request(method, self.path, headers, body)
         except ApiError as exc:
             status, payload = exc.status, {"error": exc.code, "message": exc.message}
-        except BrokenPipeError:
+        except (BrokenPipeError, TimeoutError, ConnectionError):
             return
         except Exception:
             # Never leak paths, tracebacks or credentials to remote callers.
@@ -418,9 +426,26 @@ class RestServer(HTTPServer):
             self.server_close()
 
 
+def is_loopback_host(host):
+    """True only for literal loopback addresses and ``localhost``."""
+    import ipaddress
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
 def create_server(gateway, tokens, *, host="127.0.0.1", port=8080, log=None,
                   ssl_context=None):
-    """Build a RestServer; optionally wrap the listening socket in TLS."""
+    """Build a RestServer; optionally wrap the listening socket in TLS.
+
+    Bearer tokens must never cross the network in clear text, so a
+    non-loopback bind without TLS is refused here as well as in the CLI.
+    """
+    if ssl_context is None and not is_loopback_host(host):
+        raise ValueError("a non-loopback REST listener requires TLS")
     server = RestServer((host, port), RestGateway(gateway, tokens), log=log)
     if ssl_context is not None:
         server.socket = ssl_context.wrap_socket(server.socket, server_side=True)
