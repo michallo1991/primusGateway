@@ -24,6 +24,21 @@ def _save_token(path, credentials):
         os.chmod(path, 0o600)
 
 
+def authorized_session(*, service_account=None, oauth_client=None,
+                       token_file=None, scopes=None):
+    """Return an authorized requests session for a Google transport."""
+    try:
+        from google.auth.transport.requests import AuthorizedSession
+    except ImportError:
+        raise RuntimeError(
+            'install Google dependencies with: pip install "primus-gateway[docs]"'
+        ) from None
+    return AuthorizedSession(get_credentials(
+        service_account=service_account, oauth_client=oauth_client,
+        token_file=token_file, scopes=scopes,
+    ))
+
+
 def get_credentials(*, service_account=None, oauth_client=None, token_file=None, scopes=None):
     """Load a service account or perform/reuse installed-app OAuth consent."""
     scopes = list(SCOPES if scopes is None else scopes)

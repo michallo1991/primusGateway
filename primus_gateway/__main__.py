@@ -10,12 +10,13 @@ from .core import Gateway, Registry, encode
 from .git_plugin import GitPlugin
 from .mcp_config import MCPPool, combined_servers, parse_server
 from .plugins import discover_plugins, load_plugins
-from .google_docs import document_id, serve
+from .google_docs import document_id, docs_url, serve
 from .google_sheets import SheetsTransport, spreadsheet_id, create_mailbox
 from .google_auth import get_credentials
 from .storage import ensure_private_file
 from .process_lock import process_lock
 from .policy import parse_policy, confirm_locally
+from .transport import PollSchedule
 
 
 def _prepare_private_storage(database):
@@ -37,6 +38,18 @@ def main():
     transport.add_argument("--document", type=document_id)
     transport.add_argument("--sheets", type=spreadsheet_id, help="Existing Sheets mailbox ID or URL")
     transport.add_argument("--create-sheets", metavar="TITLE", help="Create a fresh Sheets mailbox using OAuth")
+    transport.add_argument("--rest", action="store_true",
+                          help="Serve a local REST API over the same journaled RPC core")
+    parser.add_argument("--tokens", type=Path,
+                        help="Private JSON file of REST Bearer tokens (required with --rest)")
+    parser.add_argument("--host", default="127.0.0.1",
+                        help="REST bind address; loopback by default")
+    parser.add_argument("--port", type=int, default=8080,
+                        help="REST port, 1-65535; defaults to 8080")
+    parser.add_argument("--tls-cert", type=Path,
+                        help="TLS certificate for the REST listener (requires --tls-key)")
+    parser.add_argument("--tls-key", type=Path,
+                        help="TLS private key for the REST listener (requires --tls-cert)")
     parser.add_argument("--key", type=Path,
                         help="Service-account JSON (Google transport authentication)")
     parser.add_argument("--oauth-client", type=Path,
@@ -45,6 +58,13 @@ def main():
                         help="Private OAuth token cache; defaults under the user profile")
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--stop-file", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--reload-file", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--adaptive-poll", action="store_true",
+                        help="Use bounded adaptive polling instead of a fixed 3 s interval")
+    parser.add_argument("--archive-docs", action="store_true",
+                        help="Archive exact old Docs pairs when the mailbox is large and idle")
+    parser.add_argument("--readback", action="store_true",
+                        help="Mirror large Sheets responses to verified private Docs documents")
     parser.add_argument("--compact-sheets", action="store_true", help="Use larger Unicode response cells (experimental)")
     parser.add_argument("--idle-fast-sheets", action="store_true", help="Skip historical reply bodies during idle polling (experimental)")
     parser.add_argument("--mcp-command", help="Configured local MCP server executable")
@@ -81,14 +101,27 @@ def main():
         parser.error("Google transport requires exactly one of --key or --oauth-client")
     if not google_transport and (args.key or args.oauth_client or args.token_file):
         parser.error("Google authentication options require a Google transport")
-    if (args.compact_sheets or args.idle_fast_sheets) and not (args.sheets or args.create_sheets):
+    if (args.compact_sheets or args.idle_fast_sheets or args.readback) and not (args.sheets or args.create_sheets):
         parser.error("Sheets tuning options require a Sheets transport")
+    if args.archive_docs and not args.document:
+        parser.error("--archive-docs requires a Docs transport")
     if args.create_sheets and not args.oauth_client:
         parser.error("--create-sheets requires --oauth-client")
     if args.token_file and not args.oauth_client:
         parser.error("--token-file requires --oauth-client")
-    if args.stop_file and not google_transport:
-        parser.error("--stop-file requires a Google transport")
+    rest_transport = bool(args.rest)
+    if (args.tokens or args.host != "127.0.0.1" or args.port != 8080
+            or args.tls_cert or args.tls_key) and not rest_transport:
+        parser.error("REST listener options require --rest")
+    if rest_transport:
+        if not args.tokens:
+            parser.error("--rest requires --tokens")
+        if not 1 <= args.port <= 65535:
+            parser.error("--port must be between 1 and 65535")
+        if bool(args.tls_cert) != bool(args.tls_key):
+            parser.error("--tls-cert and --tls-key must be supplied together")
+    if (args.stop_file or args.reload_file) and not google_transport:
+        parser.error("--stop-file and --reload-file require a Google transport")
     if args.once and not google_transport:
         parser.error("--once requires a Google transport")
     try:
@@ -126,6 +159,18 @@ def main():
                 or oauth_client == database or token_file == database or token_file == oauth_client
                 or (token_file.exists() and not token_file.is_file())):
             parser.error("keep OAuth client and token files outside the exposed repository")
+
+    tokens_path = None
+    if args.tokens:
+        try:
+            tokens_path = args.tokens.expanduser().resolve(strict=True)
+        except OSError:
+            parser.error("REST token file does not exist")
+        if (not tokens_path.is_file() or tokens_path == database
+                or (repo_root and tokens_path.is_relative_to(repo_root))):
+            parser.error("keep the REST token file outside the exposed repository")
+        if os.name != "nt" and stat.S_IMODE(tokens_path.stat().st_mode) & 0o077:
+            parser.error("REST token file permissions must be restricted (chmod 600)")
 
     stop = args.stop_file.exists if args.stop_file else None
     approve = (lambda tool, arguments: confirm_locally(tool, arguments, stop=stop)) if args.local_approval else None
@@ -188,16 +233,65 @@ def main():
                     print("Mailbox: https://docs.google.com/spreadsheets/d/" + args.sheets + "/edit", flush=True)
                 channel = ("sheets:" + args.sheets if args.sheets else "docs:" + args.document) + ":" + fingerprint
                 stop = args.stop_file.exists if args.stop_file else None
+                reload = args.reload_file.exists if args.reload_file else None
                 with process_lock(("sheets:" + args.sheets) if args.sheets else ("docs:" + args.document)):
                     if stop and stop():
                         return
                     gateway = Gateway(registry, database, channel)
                     print("Worker started; mailbox lock acquired.", flush=True)
+                    schedule = PollSchedule(adaptive=args.adaptive_poll)
                     if args.sheets:
-                        SheetsTransport(session, args.sheets, compact=args.compact_sheets,
-                                        idle_fast=args.idle_fast_sheets, report=lambda line: print(line, flush=True)).serve(gateway, once=args.once, stop=stop)
+                        transport = SheetsTransport(
+                            session, args.sheets, compact=args.compact_sheets,
+                            idle_fast=args.idle_fast_sheets,
+                            report=lambda line: print(line, flush=True))
+                        worker = None
+                        if args.readback:
+                            from .readback import Worker
+                            worker = Worker(
+                                gateway.db, gateway.channel, session,
+                                report=lambda line: print(line, flush=True),
+                                sheet_id=args.sheets)
+                        result = transport.serve(
+                            gateway, once=args.once, stop=stop, reload=reload,
+                            log=lambda line: print(line, flush=True),
+                            schedule=schedule,
+                            on_idle=worker.flush if worker else None)
                     else:
-                        serve(session, args.document, gateway, once=args.once, stop=stop)
+                        archive = None
+                        if args.archive_docs:
+                            from .archive import compact
+                            url = docs_url(args.document)
+                            archive = lambda: compact(
+                                session, url, gateway.db, gateway.channel)
+                        result = serve(
+                            session, args.document, gateway, once=args.once,
+                            stop=stop, reload=reload,
+                            log=lambda line: print(line, flush=True),
+                            schedule=schedule, on_idle=archive)
+                    if result == "reload":
+                        raise SystemExit(75)
+        elif rest_transport:
+            from .rest import load_tokens, serve
+            try:
+                tokens = load_tokens(tokens_path)
+            except (ValueError, OSError, RecursionError):
+                parser.error("REST token file must list 1..64 {token, scopes, campaign_id} entries")
+            ssl_context = None
+            if args.tls_cert:
+                import ssl
+                try:
+                    ssl_context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+                    ssl_context.load_cert_chain(
+                        certfile=str(args.tls_cert.expanduser().resolve(strict=True)),
+                        keyfile=str(args.tls_key.expanduser().resolve(strict=True)))
+                except (OSError, ValueError):
+                    parser.error("could not load the TLS certificate and key pair")
+            gateway = Gateway(registry, database, "rest:" + fingerprint)
+            print("REST listener on http%s://%s:%d" % ("s" if ssl_context else "",
+                                                       args.host, args.port), flush=True)
+            serve(gateway, tokens, host=args.host, port=args.port,
+                  log=lambda line: print(line, flush=True), ssl_context=ssl_context)
         else:
             gateway = Gateway(registry, database, "stdin:" + fingerprint)
             for line in sys.stdin:
