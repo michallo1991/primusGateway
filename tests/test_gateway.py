@@ -191,6 +191,26 @@ class GoogleAuthTest(unittest.TestCase):
                 self.assertEqual(stat.S_IMODE(token.parent.stat().st_mode), 0o700)
 
 
+class AuthorizedSessionTest(unittest.TestCase):
+    def test_uses_explicit_auth_arguments(self):
+        import types
+        from unittest.mock import patch
+        from primus_gateway import google_auth
+
+        class Session:
+            def __init__(self, credentials):
+                self.credentials = credentials
+
+        module = types.ModuleType("google.auth.transport.requests")
+        module.AuthorizedSession = Session
+        with patch.dict(sys.modules, {"google.auth.transport.requests": module}), \
+                patch.object(google_auth, "get_credentials", return_value="cred") as get:
+            session = google_auth.authorized_session(service_account="key.json")
+        self.assertEqual("cred", session.credentials)
+        get.assert_called_once_with(service_account="key.json", oauth_client=None,
+                                    token_file=None, scopes=None)
+
+
 class PluginTest(unittest.TestCase):
     def test_only_explicitly_selected_entry_points_are_loaded(self):
         calls = []
