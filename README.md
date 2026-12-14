@@ -1,4 +1,4 @@
-# Primus Gateway — universal prototype 0.1
+# Primus Gateway — universal 0.2
 
 Independent local tool gateway. Google Docs is one transport, Git is one
 optional plugin. No imports from World of Primus, no Gemini API key, no
