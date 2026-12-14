@@ -121,6 +121,18 @@ class CoreTest(unittest.TestCase):
                                  enabled=True, read_only=True)
         self.assertEqual(registry.tools, {})
 
+    def test_annotation_keywords_register_like_real_mcp_schemas(self):
+        registry = Registry()
+        schema = {"$schema": "http://json-schema.org/draft-07/schema#", "type": "object",
+                  "title": "Search", "description": "Search things",
+                  "properties": {"q": {"type": "string", "description": "query",
+                                       "default": "x", "examples": ["a"],
+                                       "deprecated": False, "title": "Q"}},
+                  "required": ["q"]}
+        registry.add("demo.annotated", lambda a: a, "demo", schema,
+                     enabled=True, read_only=True)
+        self.assertIn("demo.annotated", registry.tools)
+
     def test_malformed_schema_keywords_are_rejected_at_registration(self):
         registry = Registry()
         for schema in ({"type": "object", "properties": {"a": {"minLength": "2"}}},
@@ -129,6 +141,8 @@ class CoreTest(unittest.TestCase):
                        {"type": "object", "properties": {"a": {"pattern": "("}}},
                        {"type": "object", "properties": {"a": {"type": "mail"}}},
                        {"type": "object", "properties": {"a": {"multipleOf": 0}}},
+                       {"type": "object", "properties": {"a": {"minimum": True}}},
+                       {"type": "object", "properties": {"a": {"maximum": False}}},
                        {"type": "object", "required": ["a", "a"]}):
             with self.subTest(schema=schema):
                 with self.assertRaises(ValueError):

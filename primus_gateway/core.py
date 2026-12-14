@@ -195,6 +195,10 @@ SCHEMA_KEYWORDS = frozenset({
     "minLength", "maxLength", "pattern", "minimum", "maximum",
     "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
     "allOf", "anyOf", "oneOf", "not",
+    # Annotation-only keywords: they never constrain a value, so ignoring
+    # them is not a silently skipped constraint. MCP servers use them freely.
+    "$schema", "$id", "$comment", "title", "description", "default",
+    "examples", "deprecated", "readOnly", "writeOnly",
 })
 SCHEMA_TYPES = frozenset({"object", "array", "string", "integer", "number", "boolean", "null"})
 SCHEMA_MAPS = ("$defs", "definitions", "properties", "patternProperties")
@@ -297,6 +301,8 @@ def validate_schema(schema, depth=0):
 
 
 def _finite(value):
+    if type(value) not in (int, float):
+        return False
     try:
         return math.isfinite(value)
     except (OverflowError, TypeError, ValueError):
