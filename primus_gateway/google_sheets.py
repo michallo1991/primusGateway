@@ -1,0 +1,327 @@
+"""Append-only Google Sheets mailbox for any durable RPC handler.
+
+The mailbox is trusted, not an authentication boundary. A single worker owns
+Responses; all requests use fresh IDs, and retries keep identical arguments.
+"""
+import hashlib
+import json
+import re
+import time
+
+ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+OP = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*")
+DIGEST = re.compile(r"[a-f0-9]{64}")
+REQUEST_HEADER = ["ID", "Operation", "Arguments", "Status"]
+RESPONSE_HEADER = ["ID", "Result", "Status", "Part", "Parts", "SHA256", "RequestSHA256"]
+CHUNK_SIZE = 12000
+COMPACT_CHUNK_SIZE = 24000  # At most 48,000 UTF-16 code units per cell.
+MAX_RESPONSE = 1_000_000
+MAX_ROWS = 4000
+MAX_REQUEST = 48000
+IDLE_AUDIT_SECONDS = 30
+
+
+def spreadsheet_id(value):
+    if not isinstance(value, str):
+        raise ValueError("invalid spreadsheet ID")
+    match = re.fullmatch(r"https://docs\.google\.com/spreadsheets/(?:u/\d+/)?d/([A-Za-z0-9_-]{1,160})(?:/[^\s]*)?", value)
+    if match:
+        return match[1]
+    if re.fullmatch(r"[A-Za-z0-9_-]{1,160}", value):
+        return value
+    raise ValueError("invalid spreadsheet ID or link")
+
+
+def canonical(value):
+    return json.dumps(value, ensure_ascii=True, sort_keys=True,
+                      separators=(",", ":"), allow_nan=False)
+
+
+def digest(value):
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate JSON field")
+    return result
+
+
+def decode(value):
+    return json.loads(value, object_pairs_hook=unique,
+                      parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
+
+
+def _rows(values, header):
+    if not values or values[0] != header:
+        raise ValueError("mailbox header mismatch")
+    if len(values) > MAX_ROWS + 1:
+        raise ValueError("mailbox full; archive and rotate before continuing")
+    for row in values[1:]:
+        if any(cell != "" for cell in row):
+            if len(row) != len(header):
+                raise ValueError("incomplete mailbox row")
+            yield row
+
+
+def requests_from(values):
+    requests = {}
+    for rid, op, args, status in _rows(values, REQUEST_HEADER):
+        if not isinstance(rid, str) or not ID.fullmatch(rid):
+            raise ValueError("invalid request ID")
+        if not isinstance(op, str) or not OP.fullmatch(op) or len(op) > 100:
+            raise ValueError("invalid operation")
+        if status != "PENDING" or not isinstance(args, str) or len(args) > MAX_REQUEST:
+            raise ValueError("invalid request arguments or status")
+        arguments = decode(args)
+        if not isinstance(arguments, dict):
+            raise ValueError("arguments must be a JSON object")
+        raw = canonical({"op": op, "args": arguments})
+        if len(raw) > MAX_REQUEST:
+            raise ValueError("request exceeds transport limit")
+        if rid in requests and requests[rid] != raw:
+            raise ValueError("conflicting request ID")
+        requests[rid] = raw
+    return requests
+
+
+def response_rows(rid, raw, result, *, compact=False):
+    if not isinstance(result, dict):
+        raise ValueError("RPC handler must return an object")
+    size = COMPACT_CHUNK_SIZE if compact else CHUNK_SIZE
+    payload = canonical(result)
+    if compact:
+        # Keep request encoding and request hashes unchanged. Only the wire
+        # representation of the reply changes; old ASCII replies remain valid.
+        candidate = json.dumps(result, ensure_ascii=False, sort_keys=True,
+                               separators=(",", ":"), allow_nan=False)
+        try:
+            candidate.encode("utf-8")
+        except UnicodeEncodeError:
+            pass  # Preserve escaped lone surrogates rather than sending invalid UTF-8.
+        else:
+            payload = candidate
+    if len(payload) > MAX_RESPONSE:
+        payload = canonical({"error": "transport_response_too_large"})
+        result = {"error": "transport_response_too_large"}
+    chunks = [payload[i:i + size] for i in range(0, len(payload), size)]
+    status = "ERROR" if "error" in result else "DONE"
+    checksum, request_hash = digest(payload), digest(raw)
+    return [[rid, chunk, status, i + 1, len(chunks), checksum, request_hash]
+            for i, chunk in enumerate(chunks)]
+
+
+def responses_from(values):
+    groups = {}
+    for rid, chunk, status, part, total, checksum, request_hash in _rows(values, RESPONSE_HEADER):
+        if (not isinstance(rid, str) or not ID.fullmatch(rid)
+                or not isinstance(chunk, str) or not 1 <= len(chunk) <= COMPACT_CHUNK_SIZE
+                or status not in ("DONE", "ERROR")
+                or type(part) not in (int, float) or type(total) not in (int, float)
+                or int(part) != part or int(total) != total
+                or not 1 <= part <= total <= (MAX_RESPONSE + CHUNK_SIZE - 1) // CHUNK_SIZE
+                or not isinstance(checksum, str) or not DIGEST.fullmatch(checksum)
+                or not isinstance(request_hash, str) or not DIGEST.fullmatch(request_hash)):
+            raise ValueError("invalid response row")
+        part, total = int(part), int(total)
+        meta = (status, total, checksum, request_hash)
+        current_meta, parts = groups.setdefault(rid, (meta, {}))
+        if current_meta != meta or (part in parts and parts[part] != chunk):
+            raise ValueError("conflicting response rows")
+        parts[part] = chunk
+    complete = {}
+    for rid, (meta, parts) in groups.items():
+        status, total, checksum, request_hash = meta
+        if len(parts) != total:
+            # A single append is atomic. An incomplete result indicates manual
+            # editing or damage: do not run the tool again to repair it.
+            raise ValueError("incomplete response; inspect mailbox before resuming")
+        payload = "".join(parts[index] for index in range(1, total + 1))
+        if digest(payload) != checksum or len(payload) > MAX_RESPONSE:
+            raise ValueError("response integrity mismatch")
+        result = decode(payload)
+        if not isinstance(result, dict) or ("ERROR" if "error" in result else "DONE") != status:
+            raise ValueError("invalid response status")
+        complete[rid] = (request_hash, result)
+    return complete
+
+
+class SheetsTransport:
+    def __init__(self, session, spreadsheet, *, compact=False, report=None, idle_fast=False):
+        self.session = session
+        self.compact = compact
+        self.report = report
+        self.last_stats = None
+        self.idle_fast = idle_fast
+        self._idle_signature = None
+        self._last_full = None
+        self._idle_stats = None
+        self._read_calls = 0
+        self._read_bytes = 0
+        self.id = spreadsheet_id(spreadsheet)
+        self.url = "https://sheets.googleapis.com/v4/spreadsheets/" + self.id
+
+    def _read_ranges(self, *names):
+        response = self.session.get(
+            self.url + "/values:batchGet",
+            params=[("ranges", name) for name in names] + [("valueRenderOption", "FORMULA")],
+            timeout=30,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        self._read_calls += 1
+        body = getattr(response, "content", None)
+        self._read_bytes += len(body) if isinstance(body, bytes) else len(canonical(payload).encode("utf-8"))
+        ranges = payload.get("valueRanges", [])
+        if len(ranges) != len(names):
+            raise ValueError("mailbox sheets missing")
+        return [item.get("values", []) for item in ranges]
+
+    @staticmethod
+    def _signature(request_rows, response_ids, response_meta):
+        # Metadata is a change detector, not a proof of response integrity.
+        return digest(canonical([request_rows, response_ids, response_meta]))
+
+    def _forget_idle(self):
+        self._idle_signature = None
+        self._idle_stats = None
+
+    def snapshot(self):
+        # Always a complete validated read for callers (preparation, migration).
+        self._forget_idle()
+        request_rows, response_rows_raw = self._read_ranges("Requests!A1:D", "Responses!A1:G")
+        requests = requests_from(request_rows)
+        responses = responses_from(response_rows_raw)
+        for rid, raw in requests.items():
+            if rid in responses and responses[rid][0] != digest(raw):
+                raise ValueError("completed request was modified")
+        count = len(response_rows_raw) - 1
+        self._last_full = time.monotonic()
+        if self.idle_fast and not (set(requests) - set(responses)):
+            # Sheets trims empty trailing cells and rows in each returned range.
+            ids = [row[:1] for row in response_rows_raw]
+            meta = [row[2:] for row in response_rows_raw]
+            for values in (ids, meta):
+                while values and not any(cell != "" for cell in values[-1]):
+                    values.pop()
+            self._idle_signature = self._signature(request_rows, ids, meta)
+            self._idle_stats = {"requests": len(requests), "pending": 0,
+                                "response_rows": count, "max_rows": MAX_ROWS}
+        return requests, responses, count
+
+    def _unchanged_idle(self):
+        if (not self.idle_fast or self._idle_signature is None or self._last_full is None
+                or time.monotonic() - self._last_full >= IDLE_AUDIT_SECONDS):
+            return False
+        # Avoid downloading historical Result cells during idle cycles only.
+        # A new request, metadata change or periodic deadline forces a full
+        # snapshot BEFORE execution. Never use cached response data to act.
+        try:
+            rows, ids, meta = self._read_ranges("Requests!A1:D", "Responses!A1:A", "Responses!C1:G")
+            same = self._signature(rows, ids, meta) == self._idle_signature
+        except Exception:
+            self._forget_idle()
+            raise
+        if not same:
+            self._forget_idle()
+        return same
+
+    def append(self, sheet, rows):
+        if sheet not in ("Requests", "Responses"):
+            raise ValueError("unsupported mailbox sheet")
+        width = "D" if sheet == "Requests" else "G"
+        self._forget_idle()
+        response = self.session.post(
+            self.url + "/values/" + sheet + "!A1:" + width + ":append",
+            params={"valueInputOption": "RAW", "insertDataOption": "INSERT_ROWS"},
+            json={"majorDimension": "ROWS", "values": rows}, timeout=30,
+        )
+        response.raise_for_status()
+
+    def poll(self, gateway, *, limit=1):
+        if type(limit) is not int or not 1 <= limit <= 4:
+            raise ValueError("invalid poll limit")
+        started = time.monotonic()
+        self._read_calls = self._read_bytes = 0
+        if self._unchanged_idle():
+            self.last_stats = dict(self._idle_stats, read_mode="metadata",
+                                   read_calls=self._read_calls, read_bytes=self._read_bytes)
+            return 0
+        requests, responses, existing_rows = self.snapshot()
+        read_ms = round((time.monotonic() - started) * 1000)
+        size = COMPACT_CHUNK_SIZE if self.compact else CHUNK_SIZE
+        count = 0
+        pending = len(set(requests) - set(responses))
+        self.last_stats = {"requests": len(requests), "pending": pending,
+                           "response_rows": existing_rows, "max_rows": MAX_ROWS, "read_mode": "full",
+                           "read_calls": self._read_calls, "read_bytes": self._read_bytes}
+        for rid, raw in requests.items():
+            if rid in responses:
+                continue
+            # No execution if there is not room even for a maximum-sized reply.
+            if existing_rows + (MAX_RESPONSE + size - 1) // size > MAX_ROWS:
+                raise ValueError("mailbox full; rotate before executing new requests")
+            rpc_started = time.monotonic()
+            rows = response_rows(rid, raw, gateway.handle(rid, raw), compact=self.compact)
+            rpc_ms = round((time.monotonic() - rpc_started) * 1000)
+            # On an ambiguous append, the next poll re-reads both tabs.
+            # The durable handler must replay the same result for the same ID.
+            write_started = time.monotonic()
+            self.append("Responses", rows)
+            write_ms = round((time.monotonic() - write_started) * 1000)
+            if self.report:
+                self.report(f"Sheets | {rid} | {rows[0][2]} | parts={len(rows)} | "
+                            f"chars={sum(len(row[1]) for row in rows)} | "
+                            f"read={read_ms}ms rpc={rpc_ms}ms write={write_ms}ms")
+            existing_rows += len(rows)
+            count += 1
+            self.last_stats.update(pending=pending - count, response_rows=existing_rows)
+            if count >= limit:
+                break
+        return count
+
+    def serve(self, gateway, *, once=False, stop=None):
+        from requests import RequestException
+        delay = 3
+        last_report = None
+        last_mode = None
+        while stop is None or not stop():
+            try:
+                self.poll(gateway)
+                now = time.monotonic()
+                stats = self.last_stats
+                if self.idle_fast and self.report and (last_report is None or now - last_report >= 30
+                        or stats['read_mode'] != last_mode):
+                    self.report(f"Sheets poll | mode={stats['read_mode']} | "
+                                f"reads={stats['read_calls']} | bytes={stats['read_bytes']} | "
+                                f"pending={stats['pending']}")
+                    last_report = now
+                    last_mode = stats['read_mode']
+                delay = 3
+            except RequestException as exc:
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                if once or (status is not None and status < 500 and status not in (409, 429)):
+                    raise
+                delay = min(delay * 2, 60)
+            if once:
+                return
+            for _ in range(delay):
+                if stop is not None and stop():
+                    return
+                time.sleep(1)
+
+
+def create_mailbox(session, title):
+    def tab(name, header):
+        return {"properties": {"title": name, "gridProperties": {"frozenRowCount": 1}},
+                "data": [{"startRow": 0, "startColumn": 0, "rowData": [
+                    {"values": [{"userEnteredValue": {"stringValue": cell}} for cell in header]}
+                ]}]}
+    response = session.post("https://sheets.googleapis.com/v4/spreadsheets",
+                            json={"properties": {"title": title}, "sheets": [
+                                tab("Requests", REQUEST_HEADER),
+                                tab("Responses", RESPONSE_HEADER),
+                            ]}, timeout=30)
+    response.raise_for_status()
+    return spreadsheet_id(response.json()["spreadsheetId"])

@@ -1,4 +1,4 @@
-"""Start a local stdin or Google Docs gateway."""
+"""Start a local stdin, Google Docs or Google Sheets gateway."""
 import argparse
 import hashlib
 import os
@@ -8,11 +8,14 @@ import sys
 
 from .core import Gateway, Registry, encode
 from .git_plugin import GitPlugin
-from .mcp import MCPStdioClient
+from .mcp_config import MCPPool, combined_servers, parse_server
 from .plugins import discover_plugins, load_plugins
 from .google_docs import document_id, serve
+from .google_sheets import SheetsTransport, spreadsheet_id, create_mailbox
 from .google_auth import get_credentials
 from .storage import ensure_private_file
+from .process_lock import process_lock
+from .policy import parse_policy, confirm_locally
 
 
 def _prepare_private_storage(database):
@@ -30,20 +33,32 @@ def main():
                         help="Allowed committed path pattern; repeatable")
     parser.add_argument("--database", type=Path,
                         default=Path.home() / ".universal-gateway" / "rpc.sqlite3")
-    parser.add_argument("--document", type=document_id)
+    transport = parser.add_mutually_exclusive_group()
+    transport.add_argument("--document", type=document_id)
+    transport.add_argument("--sheets", type=spreadsheet_id, help="Existing Sheets mailbox ID or URL")
+    transport.add_argument("--create-sheets", metavar="TITLE", help="Create a fresh Sheets mailbox using OAuth")
     parser.add_argument("--key", type=Path,
-                        help="Service-account JSON (alternative Docs authentication)")
+                        help="Service-account JSON (Google transport authentication)")
     parser.add_argument("--oauth-client", type=Path,
-                        help="Google OAuth desktop-client JSON (Docs transport only)")
+                        help="Google OAuth desktop-client JSON")
     parser.add_argument("--token-file", type=Path,
                         help="Private OAuth token cache; defaults under the user profile")
     parser.add_argument("--once", action="store_true")
+    parser.add_argument("--stop-file", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--compact-sheets", action="store_true", help="Use larger Unicode response cells (experimental)")
+    parser.add_argument("--idle-fast-sheets", action="store_true", help="Skip historical reply bodies during idle polling (experimental)")
     parser.add_argument("--mcp-command", help="Configured local MCP server executable")
     parser.add_argument("--mcp-arg", action="append", default=[],
                         help="Argument for the configured MCP server; repeatable")
     parser.add_argument("--mcp-name", default="local", help="Short MCP server label")
+    parser.add_argument("--mcp-server", action="append", default=[], help="Additional stdio server as JSON name/command/args; repeatable")
     parser.add_argument("--plugin", action="append", default=[],
                         help="Explicitly load an installed plugin entry point; repeatable")
+    parser.add_argument("--tool-policy", help="Exact-name JSON object: allow, ask or deny; unlisted tools denied")
+    parser.add_argument("--local-approval", action="store_true", help="Open a local approval window for ask tools")
+    discovery = parser.add_mutually_exclusive_group()
+    discovery.add_argument("--list-tools", action="store_true", help="Inspect locally configured tool names and permissions, without Google access")
+    discovery.add_argument("--list-tools-json", action="store_true", help="Machine-readable local tool inventory; no Google access or journal")
     parser.add_argument("--list-plugins", action="store_true",
                         help="List installed plugin entry points and exit")
     args = parser.parse_args()
@@ -53,20 +68,38 @@ def main():
         return
     if bool(args.repo) != bool(args.allow):
         parser.error("--repo and explicit --allow patterns must be supplied together")
-    if args.document and (bool(args.key) == bool(args.oauth_client)):
-        parser.error("--document requires exactly one of --key or --oauth-client")
-    if not args.document and (args.key or args.oauth_client or args.token_file):
-        parser.error("Google authentication options require --document")
+    try:
+        policy = parse_policy(args.tool_policy) if args.tool_policy is not None else None
+    except (ValueError, RecursionError):
+        parser.error('invalid --tool-policy JSON')
+    if args.local_approval and policy is None:
+        parser.error('--local-approval requires --tool-policy')
+    google_transport = bool(args.document or args.sheets or args.create_sheets)
+    if (args.list_tools or args.list_tools_json) and google_transport:
+        parser.error("local discovery does not accept a Google transport")
+    if google_transport and (bool(args.key) == bool(args.oauth_client)):
+        parser.error("Google transport requires exactly one of --key or --oauth-client")
+    if not google_transport and (args.key or args.oauth_client or args.token_file):
+        parser.error("Google authentication options require a Google transport")
+    if (args.compact_sheets or args.idle_fast_sheets) and not (args.sheets or args.create_sheets):
+        parser.error("Sheets tuning options require a Sheets transport")
+    if args.create_sheets and not args.oauth_client:
+        parser.error("--create-sheets requires --oauth-client")
     if args.token_file and not args.oauth_client:
         parser.error("--token-file requires --oauth-client")
-    if args.once and not args.document:
-        parser.error("--once requires --document")
-    if args.mcp_arg and not args.mcp_command:
-        parser.error("--mcp-arg requires --mcp-command")
+    if args.stop_file and not google_transport:
+        parser.error("--stop-file requires a Google transport")
+    if args.once and not google_transport:
+        parser.error("--once requires a Google transport")
+    try:
+        extras = [parse_server(raw) for raw in args.mcp_server]
+        servers = combined_servers(args.mcp_command, args.mcp_arg, args.mcp_name, extras)
+    except (ValueError, RecursionError):
+        parser.error("invalid MCP server configuration or duplicate server label")
 
     repo_root = args.repo.resolve(strict=True) if args.repo else None
     database = args.database.expanduser().resolve()
-    if repo_root and database.is_relative_to(repo_root):
+    if repo_root and database.is_relative_to(repo_root) and not (args.list_tools or args.list_tools_json):
         parser.error("keep the journal outside the exposed repository")
 
     key = None
@@ -87,14 +120,16 @@ def main():
             oauth_client = args.oauth_client.expanduser().resolve(strict=True)
         except OSError:
             parser.error("Google OAuth desktop-client file does not exist")
-        token_file = (args.token_file or (Path.home() / ".universal-gateway" / "token.json")).expanduser().resolve()
+        token_file = (args.token_file or (Path.home() / ".universal-gateway" / ("token-sheets.json" if args.sheets or args.create_sheets else "token.json"))).expanduser().resolve()
         if (not oauth_client.is_file()
                 or (repo_root and (oauth_client.is_relative_to(repo_root) or token_file.is_relative_to(repo_root)))
                 or oauth_client == database or token_file == database or token_file == oauth_client
                 or (token_file.exists() and not token_file.is_file())):
             parser.error("keep OAuth client and token files outside the exposed repository")
 
-    registry = Registry()
+    stop = args.stop_file.exists if args.stop_file else None
+    approve = (lambda tool, arguments: confirm_locally(tool, arguments, stop=stop)) if args.local_approval else None
+    registry = Registry(policy=policy, approve=approve)
     if repo_root:
         GitPlugin(repo_root, args.allow).register(registry)
     if args.plugin:
@@ -103,43 +138,68 @@ def main():
         except Exception:
             parser.error("could not load the explicitly selected plugin")
 
-    mcp_client = None
-    if args.mcp_command:
-        mcp_client = MCPStdioClient(
-            [args.mcp_command, *args.mcp_arg], name=args.mcp_name
-        )
-        try:
-            mcp_client.start()
-            mcp_client.register(registry)
-        except Exception:
-            mcp_client.close()
-            parser.error("could not initialize the configured MCP server")
+    pool = MCPPool(servers)
+    try:
+        pool.start(registry)
+    except Exception:
+        parser.error("could not initialize all configured MCP servers")
 
     gateway = None
     try:
+        if args.list_tools_json:
+            from .tool_inventory import inventory
+            print(encode(inventory(registry)), flush=True)
+            return
+        if args.list_tools:
+            for name in sorted(registry.tools):
+                print(name + ' = ' + registry.permission(name))
+            return
         try:
             _prepare_private_storage(database)
         except OSError:
             parser.error("local journal directory must be private; choose a new private folder or restrict its permissions")
-        scope = encode([str(repo_root) if repo_root else None, sorted(args.allow), sorted(args.plugin),
-                        [args.mcp_command, args.mcp_arg, args.mcp_name] if args.mcp_command else None])
+        scope_fields = [str(repo_root) if repo_root else None, sorted(args.allow), sorted(args.plugin),
+                        [args.mcp_command, args.mcp_arg, args.mcp_name] if args.mcp_command else None]
+        if extras:
+            scope_fields.append({'mcp_servers': extras})
+        if policy is not None:
+            scope_fields.append({'tool_policy': policy})
+        scope = encode(scope_fields)
         fingerprint = hashlib.sha256(scope.encode()).hexdigest()
-        channel = ("docs:" + args.document if args.document else "stdin") + ":" + fingerprint
-        gateway = Gateway(registry, database, channel)
-        if args.document:
+        if google_transport:
             try:
                 from google.auth.transport.requests import AuthorizedSession
             except ImportError:
-                parser.error('install Google Docs dependencies with: pip install "primus-gateway[docs]"')
+                parser.error('install Google dependencies with: pip install "primus-gateway[docs]"')
+            scopes = None
+            if args.sheets or args.create_sheets:
+                scopes = ["https://www.googleapis.com/auth/drive.file" if oauth_client
+                          else "https://www.googleapis.com/auth/spreadsheets"]
             try:
                 credentials = get_credentials(
-                    service_account=key, oauth_client=oauth_client, token_file=token_file
+                    service_account=key, oauth_client=oauth_client, token_file=token_file,
+                    scopes=scopes,
                 )
             except Exception as exc:
                 parser.error("Google authorization failed (" + type(exc).__name__ + "); check the OAuth client, consent and token cache")
             with AuthorizedSession(credentials) as session:
-                serve(session, args.document, gateway, once=args.once)
+                if args.create_sheets:
+                    args.sheets = create_mailbox(session, args.create_sheets)
+                    print("Mailbox: https://docs.google.com/spreadsheets/d/" + args.sheets + "/edit", flush=True)
+                channel = ("sheets:" + args.sheets if args.sheets else "docs:" + args.document) + ":" + fingerprint
+                stop = args.stop_file.exists if args.stop_file else None
+                with process_lock(("sheets:" + args.sheets) if args.sheets else ("docs:" + args.document)):
+                    if stop and stop():
+                        return
+                    gateway = Gateway(registry, database, channel)
+                    print("Worker started; mailbox lock acquired.", flush=True)
+                    if args.sheets:
+                        SheetsTransport(session, args.sheets, compact=args.compact_sheets,
+                                        idle_fast=args.idle_fast_sheets, report=lambda line: print(line, flush=True)).serve(gateway, once=args.once, stop=stop)
+                    else:
+                        serve(session, args.document, gateway, once=args.once, stop=stop)
         else:
+            gateway = Gateway(registry, database, "stdin:" + fingerprint)
             for line in sys.stdin:
                 for answer in gateway.responses(line):
                     print(answer, flush=True)
@@ -148,8 +208,7 @@ def main():
     finally:
         if gateway:
             gateway.close()
-        if mcp_client:
-            mcp_client.close()
+        pool.close()
 
 
 if __name__ == "__main__":

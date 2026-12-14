@@ -196,8 +196,20 @@ def _finite(value):
 
 
 class Registry:
-    def __init__(self):
+    def __init__(self, *, policy=None, approve=None):
+        from .policy import validate_policy
         self.tools = {}
+        self.policy = validate_policy(policy)
+        self.approve = approve
+
+    def permission(self, name):
+        entry = self.tools.get(name)
+        if not entry or not entry[2]:
+            return "deny"
+        return "allow" if self.policy is None else self.policy.get(name, "deny")
+
+    def visible(self, name):
+        return self.permission(name) != "deny"
 
     def add(self, name, handler, description, schema, *, enabled=False, read_only=False):
         if (not isinstance(name, str)
@@ -234,7 +246,7 @@ class Registry:
                 "protocol": 1,
                 "operations": ["system.ping", "system.capabilities", "tools.list",
                                "tools.describe", "tools.call", "tools.batch"],
-                "tool_count": sum(1 for _, (_, _, allowed) in self.tools.items() if allowed),
+                "tool_count": sum(1 for name in self.tools if self.visible(name)),
             }
         if op == "tools.list" and set(args) <= {"offset", "limit"}:
             offset = args.get("offset", 0)
@@ -243,7 +255,7 @@ class Registry:
                 raise ToolError("invalid_arguments")
             if type(limit) is not int or not 1 <= limit <= 50:
                 raise ToolError("invalid_arguments")
-            names = [name for name, (_, _, allowed) in sorted(self.tools.items()) if allowed]
+            names = [name for name in sorted(self.tools) if self.visible(name)]
             page = names[offset:offset + limit]
             return {"tools": page, "total": len(names),
                     "next": offset + len(page) if offset + len(page) < len(names) else None}
@@ -262,17 +274,30 @@ class Registry:
             return {"results": results}
         if op == "tools.describe" and set(args) == {"tool"} and isinstance(args["tool"], str):
             entry = self.tools.get(args["tool"])
-            if entry and entry[2]:
-                return entry[1]
+            if entry and self.visible(args["tool"]):
+                return (entry[1] if self.policy is None else
+                        dict(entry[1], permission=self.permission(args["tool"])))
             raise ToolError("tool_unavailable")
         if op != "tools.call" or set(args) != {"tool", "arguments"}:
             raise ToolError("invalid_request")
         if not isinstance(args["tool"], str) or not isinstance(args["arguments"], dict):
             raise ToolError("invalid_request")
         entry = self.tools.get(args["tool"])
-        if not entry or not entry[2]:
+        mode = self.permission(args["tool"])
+        if not entry or mode == "deny":
             raise ToolError("tool_unavailable")
         _check_schema(args["arguments"], entry[1]["arguments"])
+        if mode == "ask":
+            if self.approve is None:
+                raise ToolError("approval_required")
+            try:
+                # Approve receives an independent snapshot of the exact
+                # validated arguments, not a mutable reference to the call.
+                approved = self.approve(args["tool"], json.loads(encode(args["arguments"])))
+            except Exception:
+                approved = False
+            if approved is not True:
+                raise ToolError("approval_denied")
         return entry[0](args["arguments"])
 
 

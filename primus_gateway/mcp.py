@@ -10,6 +10,8 @@ import queue
 import re
 import subprocess
 import threading
+import time
+from collections import Counter
 
 from .core import ToolError, unique
 
@@ -17,7 +19,77 @@ MAX_MESSAGE = 1_000_000
 PROTOCOL_VERSION = "2025-03-26"
 
 
-class MCPStdioClient:
+class MCPTools:
+    """Shared tool discovery and read-only registry mapping."""
+    def _list_tools(self, *, deadline=None):
+        tools, cursor, seen = [], None, set()
+        for _ in range(20):
+            params = {"cursor": cursor} if cursor else {}
+            result = self._request("tools/list", params, deadline=deadline)
+            if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
+                raise ToolError("mcp_protocol_error")
+            tools.extend(result["tools"])
+            if len(tools) > 500:
+                raise ToolError("mcp_tool_limit")
+            cursor = result.get("nextCursor")
+            if not cursor:
+                return tools
+            if not isinstance(cursor, str) or cursor in seen:
+                raise ToolError("mcp_protocol_error")
+            seen.add(cursor)
+        raise ToolError("mcp_pagination_limit")
+
+    @staticmethod
+    def _safe_component(value):
+        safe = re.sub(r"[^a-z0-9_]+", "_", str(value).lower()).strip("_")
+        if not safe or not safe[0].isalpha():
+            safe = "x_" + safe
+        return safe[:64]
+
+    def register(self, registry):
+        # Ambiguous normalized names must never silently select one server tool.
+        counts = Counter(self._safe_component(tool["name"]) for tool in self.tools
+                         if isinstance(tool, dict) and isinstance(tool.get("name"), str))
+        for tool in self.tools:
+            if not isinstance(tool, dict):
+                continue
+            original = tool.get("name")
+            annotations = tool.get("annotations", {})
+            schema = tool.get("inputSchema")
+            if (not isinstance(original, str) or not original or len(original) > 128
+                    or not isinstance(annotations, dict)
+                    or annotations.get("readOnlyHint") is not True
+                    or annotations.get("destructiveHint") is True
+                    or not isinstance(schema, dict)
+                    or schema.get("type", "object") != "object"):
+                continue
+            gateway_name = "mcp_" + self._safe_component(self.name) + "." + self._safe_component(original)
+            if counts[self._safe_component(original)] != 1:
+                continue
+            if gateway_name in registry.tools:
+                raise ValueError("MCP tool namespace collision")
+            description = tool.get("description") or "Read-only MCP tool"
+            if not isinstance(description, str):
+                description = "Read-only MCP tool"
+            description = (description + " [MCP: " + self.name + "/" + original + "]")[:500]
+
+            def handler(arguments, remote_name=original):
+                result = self._request("tools/call", {"name": remote_name, "arguments": arguments})
+                if not isinstance(result, dict) or result.get("isError") is True:
+                    raise ToolError("mcp_tool_failed")
+                if "structuredContent" in result:
+                    return result["structuredContent"]
+                return {"content": result.get("content", [])}
+
+            try:
+                registry.add(gateway_name, handler, description, schema,
+                             enabled=True, read_only=True)
+            except ValueError:
+                # A collision or invalid remote schema is not exposed.
+                continue
+
+
+class MCPStdioClient(MCPTools):
     def __init__(self, command, *, name="local", timeout=20):
         if not isinstance(command, (list, tuple)) or not command or not all(
             isinstance(part, str) and part and "\0" not in part for part in command
@@ -47,15 +119,16 @@ class MCPStdioClient:
             raise RuntimeError("could not start configured MCP server") from None
         threading.Thread(target=self._reader, daemon=True, name="primus-mcp-reader").start()
         try:
+            deadline = time.monotonic() + self.timeout
             initialized = self._request("initialize", {
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": {},
                 "clientInfo": {"name": "Primus Gateway", "version": "0.1.0"},
-            })
+            }, deadline=deadline)
             if not isinstance(initialized, dict) or initialized.get("protocolVersion") != PROTOCOL_VERSION:
                 raise RuntimeError("MCP server negotiated an unsupported protocol version")
             self._notify("notifications/initialized", {})
-            self.tools = self._list_tools()
+            self.tools = self._list_tools(deadline=deadline)
             return self
         except Exception:
             self.close()
@@ -93,14 +166,18 @@ class MCPStdioClient:
     def _notify(self, method, params):
         self._send({"jsonrpc": "2.0", "method": method, "params": params})
 
-    def _request(self, method, params):
+    def _request(self, method, params, *, deadline=None):
         with self.lock:
+            deadline = min(deadline, time.monotonic() + self.timeout) if deadline is not None else time.monotonic() + self.timeout
             request_id = self.next_id
             self.next_id += 1
             self._send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
             while True:
                 try:
-                    line = self.messages.get(timeout=self.timeout)
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise queue.Empty
+                    line = self.messages.get(timeout=remaining)
                 except queue.Empty:
                     self.close()
                     raise ToolError("mcp_timeout") from None
@@ -130,66 +207,6 @@ class MCPStdioClient:
                     self.close()
                     raise ToolError("mcp_protocol_error")
                 return message["result"]
-
-    def _list_tools(self):
-        tools, cursor, seen = [], None, set()
-        for _ in range(20):
-            params = {"cursor": cursor} if cursor else {}
-            result = self._request("tools/list", params)
-            if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
-                raise ToolError("mcp_protocol_error")
-            tools.extend(result["tools"])
-            if len(tools) > 500:
-                raise ToolError("mcp_tool_limit")
-            cursor = result.get("nextCursor")
-            if not cursor:
-                return tools
-            if not isinstance(cursor, str) or cursor in seen:
-                raise ToolError("mcp_protocol_error")
-            seen.add(cursor)
-        raise ToolError("mcp_pagination_limit")
-
-    @staticmethod
-    def _safe_component(value):
-        safe = re.sub(r"[^a-z0-9_]+", "_", str(value).lower()).strip("_")
-        if not safe or not safe[0].isalpha():
-            safe = "x_" + safe
-        return safe[:64]
-
-    def register(self, registry):
-        for tool in self.tools:
-            if not isinstance(tool, dict):
-                continue
-            original = tool.get("name")
-            annotations = tool.get("annotations", {})
-            schema = tool.get("inputSchema")
-            if (not isinstance(original, str) or not original or len(original) > 128
-                    or not isinstance(annotations, dict)
-                    or annotations.get("readOnlyHint") is not True
-                    or annotations.get("destructiveHint") is True
-                    or not isinstance(schema, dict)
-                    or schema.get("type", "object") != "object"):
-                continue
-            gateway_name = "mcp_" + self._safe_component(self.name) + "." + self._safe_component(original)
-            description = tool.get("description") or "Read-only MCP tool"
-            if not isinstance(description, str):
-                description = "Read-only MCP tool"
-            description = (description + " [MCP: " + self.name + "/" + original + "]")[:500]
-
-            def handler(arguments, remote_name=original):
-                result = self._request("tools/call", {"name": remote_name, "arguments": arguments})
-                if not isinstance(result, dict) or result.get("isError") is True:
-                    raise ToolError("mcp_tool_failed")
-                if "structuredContent" in result:
-                    return result["structuredContent"]
-                return {"content": result.get("content", [])}
-
-            try:
-                registry.add(gateway_name, handler, description, schema,
-                             enabled=True, read_only=True)
-            except ValueError:
-                # A collision or invalid remote schema is not exposed.
-                continue
 
     def close(self):
         process, self.process = self.process, None

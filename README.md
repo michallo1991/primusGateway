@@ -35,7 +35,7 @@ of source data per request.
 
 ## MCP stdio adapter (experimental)
 
-The gateway can connect to one locally configured MCP server. The server
+The gateway can connect to multiple explicitly configured MCP servers. The server
 command is selected by the computer's owner, never by the model:
 
 ```powershell
@@ -53,7 +53,7 @@ A configured MCP server is arbitrary local code running with the user's
 OS permissions and may perform actions independently of the tools it
 advertises. Only configure servers you trust. The gateway does not launch
 servers based on model-supplied commands. This prototype supports MCP
-stdio tools only, not MCP resources, prompts, HTTP transports or server
+stdio tools only in this adapter, not MCP resources, prompts or server
 installation.
 
 ## Google Docs (experimental)
@@ -143,3 +143,317 @@ python -m unittest discover -s tests -v
 
 See LICENSE for terms. Do not treat this prototype as a hardened remote
 execution service; it deliberately has no inbound network listener.
+
+
+## Google Sheets transport (experimental)
+
+Enable **Google Sheets API** in the Google Cloud project. For OAuth, create
+a new private mailbox with the restricted `drive.file` scope:
+
+```powershell
+python -m pip install -e ".[docs]"
+python -m primus_gateway --create-sheets "Primus Gateway" --oauth-client C:\Private\oauth-client.json --repo C:\Projects\Example --allow README.md
+```
+
+The program prints the link. Copy it into Gemini with [GEM_SHEETS.md](GEM_SHEETS.md).
+Restart with `--sheets ID_OR_LINK` instead of `--create-sheets`; never create
+a new mailbox just to restart. OAuth can access only sheets authorized for
+this application (a pre-existing manually created spreadsheet may not be
+accessible). For an existing private sheet, alternatively use a dedicated
+service account with editor access and `--sheets ID --key PATH`. The two
+tabs require exact headers:
+
+| Requests | ID | Operation | Arguments | Status |
+| --- | --- | --- | --- | --- |
+| Responses | ID | Result | Status | Part / Parts / SHA256 / RequestSHA256 |
+
+The gateway only appends response rows using RAW writes; the request
+Status stays PENDING, and response completeness determines completion.
+Responses larger than 12,000 JSON characters are split and checksummed.
+The local RPC journal remains authoritative for retries. A conflicting ID,
+edited completed request or incomplete response stops processing rather than
+guessing. Use one worker and a new sheet for each configuration/permission
+change. Sheets and Docs have separate journal namespaces and OAuth caches.
+No automatic mailbox rotation or archive yet (4,000 rows per tab; reserve
+space for a maximum-sized response). Reads currently fetch both tabs as
+one batch, not a cursor. A compromised spreadsheet editor can forge
+requests and responses; checksums detect accidental corruption, not
+authenticity. Do not reuse the original ad hoc test sheet without matching
+headers and removing its test data; preferably create a fresh mailbox.
+
+### Experimental idle polling
+
+Use `--idle-fast-sheets` to skip downloading historical Result cells during
+unchanged, idle cycles. The first read and at least one full audit every
+30 seconds validate all response bodies. Idle checks still read all request
+rows and the response ID/status/part/hash columns. Any change in that
+metadata forces a complete validated snapshot before a tool can execute.
+An append attempt invalidates the idle cache, including on an uncertain
+network result. The public snapshot() method always reads the full mailbox.
+
+This reduces bytes transferred while idle, not the number of API requests
+per idle poll. A changed mailbox can incur an extra read. Edits to Result
+alone are detected on the next full audit (or before any new dispatch),
+not necessarily the very next idle poll. Keep the spreadsheet private and
+append-only. Full polling remains the default; do not enable fast polling
+until tested against your Google API and workload.
+
+## Desktop panel (experimental)
+
+Install the package in your own Python virtual environment (including Tk):
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[docs]"
+.\.venv\Scripts\python.exe -m primus_gateway.desktop
+```
+
+The installed `primus-gateway-ui` entry point also opens the panel.
+Connection, Tools & permissions, Advanced and Log tabs separate daily
+operation from configuration. Pick Google Sheets or Docs, a credential
+file, a private mailbox, and optional Git path allowlist. For a fresh
+OAuth Sheets mailbox leave its ID blank and click Create private Sheets
+mailbox, then Start gateway. Docs requires an existing document.
+Plugin entry points are listed without importing them. Opt in by name.
+MCP supports up to six configured stdio or Streamable HTTP servers;
+the panel does not install servers or turn read-only annotations into a
+sandbox. No automatic discovery or execution of downloaded tools.
+
+Profiles are saved under ~/.universal-gateway/desktop with a separate
+runtime directory, journal and token cache for each profile. They store
+credential paths, not credential contents. Do not put secrets in MCP
+arguments or profile names. Use a new profile and private mailbox when
+changing exposed tools or permissions; existing profiles allow transport
+tuning without changing their scope. Save, start and stop are local actions.
+The panel runs the same CLI in a subprocess and uses a cooperative stop
+signal rather than killing an in-flight operation. Authorization or a tool
+call may need to finish before shutdown. The status "Worker running" means
+the local mailbox lock is acquired, not a confirmed Google API health check.
+One desktop instance and one standalone worker per mailbox are enforced
+locally; this is not a distributed lock across computers or separate
+campaign implementations.
+
+The desktop is independent of World of Primus and does not migrate any
+campaign state. Existing CLI options remain supported. Tkinter was chosen
+over Electron or a local web service to avoid additional dependencies,
+network exposure and a second RPC engine. The UI is English for this
+standalone public project; localization and additional transport types can follow after testing. No automatic publication, write tools or remote
+installation are enabled. The native window itself needs a manual GUI test.
+
+## Per-tool permission policy (experimental)
+
+In addition to selecting plugins and Git paths, restrict individual tool
+names with an explicit JSON object. The desktop has a **Tool policy** tab with a local inventory and permission selector. The stored JSON format (also accepted by the CLI) is, for example:
+
+```json
+{"git.head":"allow","git.read":"ask","git.search":"deny"}
+```
+
+- **allow**: execute an enabled read-only tool after argument validation.
+- **ask**: require local confirmation for that exact invocation. The desktop
+  worker displays the validated arguments in a local window. Allow once
+  authorizes only this call; close, deny, timeout (60 seconds), shutdown or
+  an unavailable GUI deny it. No approval comes from Google or the model.
+- **deny** (including unlisted names): hide the tool from discovery and
+  reject calls, including calls inside a batch.
+
+Existing profiles without an explicit policy preserve the previous read-only plugin opt-in behavior. New desktop profiles start with an empty explicit policy (deny every tool). The **Legacy access** button restores the old behavior only after confirmation. Policies never enable disabled
+or write-capable tools, nor widen the Git path allowlist. Tool descriptions
+include the effective permission when a policy is configured.
+A denied invocation receives a terminal error; an exact retry with the same
+request ID replays that result, not a second confirmation. Use a new ID only
+for a new invocation after the user requests it. No automatic retry of a
+denial. The journal stores results as before; no approval token is exposed
+through RPC.
+
+Local CLI discovery (uses configured trusted adapters, no Google access):
+
+```powershell
+python -m primus_gateway --repo C:\Projects\Example --allow README.md --list-tools
+```
+
+CLI workers can use `--tool-policy` with the JSON object as a single argument.
+`--local-approval` explicitly enables the local GUI confirmation callback
+for ask tools; otherwise ask fails with approval_required. The desktop
+enables it when the profile contains ask. No display is needed for allow
+or deny. Existing desktop profiles load without conversion; policy changes
+require a new profile and private mailbox. When using the CLI directly,
+also use a fresh mailbox for policy changes, not a live queue with old
+requests. The journal scope includes the explicit policy.
+
+This is an additional application-level restriction, not a sandbox for
+trusted plugins or MCP executable code. Google mailbox editors can still
+submit requests; only local approval can authorize an ask invocation.
+No write tools, remote grants, automatic permanent approvals, or background
+approval service have been introduced. Native approval dialog behavior
+still needs a manual desktop test.
+
+### Graphical tool discovery
+
+1. Enter a profile name and configure Git paths, installed plugins and/or
+   trusted local MCP servers. Google credentials and a mailbox are not
+   required for discovery.
+2. Open **Tool policy** and select **Discover tools**. After confirmation,
+   a separate local process starts the configured adapters, lists their
+   registered tools, then exits. The gateway does not authorize Google,
+   create a mailbox, open its RPC journal or invoke registered handlers.
+   Trusted plugin/MCP initialization itself may perform arbitrary actions.
+3. Select an available tool and choose allow, ask or deny, then Apply.
+   The table distinguishes discovered availability, effective permission
+   and saved rules. Unavailable rules remain visible; denying them removes
+   their saved grant. New discoveries never automatically receive a grant
+   under an explicit policy. Refresh discovery after changing adapters;
+   the editor rejects new grants based on an outdated configuration.
+4. Save the profile or create a fresh private Sheets mailbox. Existing
+   mailbox permission bindings cannot be silently changed.
+
+The local CLI also supports `--list-tools-json` for structured inventory,
+using exactly the same adapter options as a worker. It rejects Google
+transport options. The inventory includes registered disabled tools, but
+not MCP tools discarded by the existing read-only/schema filter. It is
+not an assertion that third-party annotations are truthful.
+
+Discovery is bounded by a 150-second subprocess timeout and runs outside
+the UI event loop. Failures do not grant any additional permissions. The
+desktop requires a valid profile name so discovery and execution use the
+same working directory. Native window behavior has not been validated by
+headless tests.
+
+### Multiple MCP servers
+
+Open the **MCP** tab to add, edit or remove up to six stdio or Streamable HTTP servers in a
+profile. Each server has its own executable, arguments and unique label.
+Tools appear under `mcp_<label>.<tool>`. Labels that normalize to the
+same namespace are rejected; ambiguous normalized tool names are not
+exposed. The read-only filter and per-tool permissions still apply.
+
+**Import JSON…** accepts the command/args subset of configuration files
+with either a top-level `mcpServers` or `servers` object:
+
+```json
+{
+  "mcpServers": {
+    "notes": {"command": "python", "args": ["C:/local/notes_server.py"]},
+    "catalog": {"type": "stdio", "command": "node", "args": ["C:/local/catalog_server.js"]}
+  }
+}
+```
+
+Import only reads a local file, previews compatible entries and asks for
+confirmation. Entries containing nonempty environment settings, authentication headers,
+custom working directories, disabled flags or other unsupported
+fields are skipped and reported. Secrets in command arguments are not
+detected or redacted automatically: do not import such arguments. Use
+absolute paths; the desktop starts servers from its profile runtime
+directory, not the imported application's directory. Existing servers
+are not silently replaced. No downloading or installation is performed
+by the import feature. Trusted executable initialization can itself run
+arbitrary local code or use the network.
+
+After any MCP configuration change the desktop clears MCP grants and
+discovery. A legacy-access profile becomes explicit deny-all. Discover
+tools again and grant the necessary permissions. A change to an existing
+mailbox binding requires a new profile and private mailbox.
+
+The previous single-server CLI flags continue to work. Additional
+servers use repeatable `--mcp-server` arguments, each a JSON object with
+`name`, `command`, and `args`. With no additional servers, the old journal
+fingerprint remains unchanged. Configurations with added servers include
+their definitions in the scope fingerprint. Startup is all-or-nothing:
+if a configured server fails to initialize, the gateway closes started
+clients and does not enter the polling loop. Each MCP request uses a
+deadline, including notifications, and the startup discovery shares a
+single per-server deadline. These timeouts do not sandbox trusted code
+or guarantee cleanup of descendants independently spawned by that code.
+
+No automatic environment-secret transfer, server
+installation, write tools or live changes to a running worker are
+supported by this stage. Native desktop dialogs need a manual GUI test.
+
+### Streamable HTTP MCP (experimental)
+
+In the **MCP** tab choose HTTP as the transport and enter an explicit
+endpoint, for example `http://127.0.0.1:8000/mcp`. For remote devices
+use HTTPS with a normally trusted certificate. Plain HTTP is accepted
+only on literal loopback addresses (127.0.0.1 or ::1); there is no
+insecure TLS bypass. The client does not follow redirects, forward
+Google credentials, use ambient HTTP proxies or cookies, or accept
+credentials/query parameters in endpoint URLs. Configure only trusted
+endpoints. Remote servers receive MCP arguments when tools are called.
+
+CLI: repeat `--mcp-server` with a JSON object such as
+`{"name":"catalog","url":"https://example.com/mcp"}`.
+JSON import accepts entries with explicit type `http` or
+`streamable-http` and a compatible URL, without authentication fields.
+A profile can mix stdio and HTTP servers. Tool policy, namespace
+collision protection and read-only annotations apply equally.
+
+This deliberately implements the handshake-based MCP revision
+2025-03-26 used by the existing stdio adapter, with JSON and POST
+SSE responses, optional session IDs and best-effort session DELETE.
+No legacy GET-based SSE, persistent server-initiated stream, sampling,
+elicitation, MCP OAuth, arbitrary custom headers, automatic session restart or replay
+of a failed call. Incompatible servers fail closed. HTTP reads have
+socket timeouts, response size limits and elapsed-time checks between
+chunks; OS DNS/connection and individual blocking reads can exceed
+the nominal elapsed-time budget. No claim of full MCP conformance.
+Protocol reference:
+https://modelcontextprotocol.io/specification/2025-03-26/basic/transports
+
+The tests use ephemeral loopback HTTP servers. Live remote TLS
+deployments and native desktop dialogs require separate testing.
+
+### Bearer credentials for HTTPS MCP
+
+Install the optional OS credential-store dependency:
+
+```powershell
+python -m pip install -e ".[docs,auth]"
+```
+
+In **MCP**, add/select an HTTPS server and click **Set token…**. Enter the
+token in the masked dialog. The profile stores a random credential
+reference, not the token. Windows uses Credential Locker; macOS uses
+Keychain; Linux uses Secret Service (a running, unlocked desktop
+keyring is required). If the selected OS backend is unavailable, the
+operation fails; there is no plaintext or environment-variable fallback.
+The token is looked up only at worker startup, including tool discovery.
+It is sent only in the Authorization header to the explicitly configured
+HTTPS endpoint, never to Google, the RPC journal, or a stdio subprocess
+argument. Remote servers receive their own credentials and tool arguments.
+Only trust servers and local plugins you have reviewed. The OS store is
+not isolation from malicious code running as the same user.
+
+A reference is bound to the exact server label, URL, and a random
+generation. Editing the label or URL detaches the old reference.
+A replacement creates a new reference instead of overwriting an old
+credential; this changes the profile binding and requires a fresh
+profile and mailbox. Detaching a token or discarding an edited profile
+does not revoke the previous token on the remote service or automatically
+delete its keyring entry. Remove obsolete entries locally and revoke them
+at the provider when appropriate. Keep the references for cleanup.
+
+CLI (interactive hidden input; no token in the command line):
+
+```powershell
+python -m primus_gateway.mcp_secrets store --name catalog --url https://example.com/mcp
+```
+
+Use the printed reference in an explicit server definition:
+
+```json
+{"name":"catalog","url":"https://example.com/mcp","credential_ref":"<32 lowercase hexadecimal characters>"}
+```
+
+Delete an obsolete local reference with
+`python -m primus_gateway.mcp_secrets delete --name catalog --url https://example.com/mcp --reference REFERENCE`.
+This removes the local entry only; it is not remote revocation.
+Never import raw Authorization headers, secrets, or credential references
+from another application's configuration. Authenticated endpoints require
+HTTPS, including loopback. Missing/rejected credentials fail closed.
+Literal echoes of the token in a tool result are rejected; this is not
+general data-loss prevention. OAuth discovery/refresh, arbitrary auth
+headers and automated token rotation are outside this first version.
+
+Backend APIs are provided by Python keyring:
+https://keyring.readthedocs.io/en/stable/
