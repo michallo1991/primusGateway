@@ -120,6 +120,11 @@ def main():
             parser.error("--port must be between 1 and 65535")
         if bool(args.tls_cert) != bool(args.tls_key):
             parser.error("--tls-cert and --tls-key must be supplied together")
+        from .rest import is_loopback_host
+        if not is_loopback_host(args.host) and not args.tls_cert:
+            parser.error("--host must be a loopback address unless --tls-cert and --tls-key "
+                         "are supplied; otherwise keep the listener on loopback behind "
+                         "an HTTPS reverse proxy")
     if (args.stop_file or args.reload_file) and not google_transport:
         parser.error("--stop-file and --reload-file require a Google transport")
     if args.once and not google_transport:

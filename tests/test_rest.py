@@ -330,5 +330,34 @@ class LiveServerTest(unittest.TestCase):
         self.assertNotIn("Traceback", json.dumps(payload))
 
 
+class ListenerSafetyTest(unittest.TestCase):
+    def test_non_loopback_bind_requires_tls(self):
+        gateway, _ = make_gateway()
+        self.addCleanup(gateway.close)
+        for host in ("0.0.0.0", "::", "192.168.1.5", "example.com"):
+            with self.subTest(host=host):
+                with self.assertRaises(ValueError):
+                    create_server(gateway, {}, host=host, port=0, log=lambda line: None)
+
+    def test_loopback_hosts_are_recognised(self):
+        from primus_gateway.rest import is_loopback_host
+        for host in ("127.0.0.1", "localhost", "::1", "[::1]"):
+            self.assertTrue(is_loopback_host(host), host)
+        for host in ("0.0.0.0", "10.0.0.1", "", "localhost.evil.com"):
+            self.assertFalse(is_loopback_host(host), host)
+
+    def test_handler_has_read_timeout(self):
+        from primus_gateway.rest import RestRequestHandler
+        self.assertTrue(0 < RestRequestHandler.timeout <= 60)
+
+    def test_cli_refuses_public_host_without_tls(self):
+        import subprocess, sys
+        result = subprocess.run(
+            [sys.executable, "-m", "primus_gateway", "--rest", "--tokens", "nofile.json",
+             "--host", "0.0.0.0"], capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("loopback", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
