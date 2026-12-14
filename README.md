@@ -1,9 +1,11 @@
-# Primus Gateway — universal 0.3
+# Primus Gateway — universal 0.4
 
 Independent local tool gateway. Google Docs is one transport, Git is one
-optional plugin. No imports from World of Primus, no Gemini API key, no
-inbound network listener. This is a standalone prototype, extracted without campaign data or history.
-The original campaign gateway remains unchanged.
+optional plugin. No imports from World of Primus, no Gemini API key. The
+default stdin transport has no inbound network listener; the optional REST
+listener binds to loopback only. This is a standalone prototype, extracted
+without campaign data or history. The original campaign gateway remains
+unchanged.
 
 ## Run locally (Python 3.10+, Git for the Git plugin)
 
@@ -145,7 +147,8 @@ python -m unittest discover -s tests -v
 ```
 
 See LICENSE for terms. Do not treat this prototype as a hardened remote
-execution service; it deliberately has no inbound network listener.
+execution service; the stdin transport has no network listener and the
+REST listener binds to loopback by default.
 
 
 ## Google Sheets transport (experimental)
@@ -217,6 +220,42 @@ remains the default.
 `--stop-file PATH` and `--reload-file PATH` provide local cooperative control.
 A stop exits normally; a reload exits with code 75 so a supervisor can restart
 the worker after an update. An in-flight Google write is never killed.
+
+## REST transport (local API)
+
+Serve the same journaled RPC core over HTTP with `--rest`:
+
+```powershell
+python -m primus_gateway --rest --tokens C:\Private\rest-tokens.json --repo C:\Projects\Example --allow README.md
+```
+
+The listener binds to `127.0.0.1:8080` by default. Change the address with
+`--host` and `--port`, and either terminate HTTPS with a reverse proxy or
+pass `--tls-cert` and `--tls-key` directly. The token file is a private JSON
+list of 1..64 `{"token", "scopes", "campaign_id"}` entries; scopes are
+`read` and `write` (default `read`). Read-only tools need `read`; every
+other tool needs `write`. Generate tokens yourself, keep the file outside
+repositories, and restrict its permissions (600 outside Windows).
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| GET | /api/v1/health | none | Liveness probe |
+| GET | /api/v1/openapi.json | none | OpenAPI 3.0 document from the live registry |
+| GET | /api/v1/tools | read | Tool inventory (`offset`, `limit` up to 50) |
+| POST | /api/v1/call | read or write | One call: `{"tool", "arguments"}` |
+| POST | /api/v1/batch | read or write | Up to 8 calls in one journaled request |
+
+Send `Authorization: Bearer TOKEN`. `Idempotency-Key` (1..64 characters from
+`A-Za-z0-9_-`) maps to the journal request ID: replaying a key returns the
+stored response, and the same key with a different body is rejected with
+409 instead of executing twice. Request bodies are capped at 16,000
+characters and responses at 32,000; oversized bodies are rejected before
+the journal. Errors return small machine-readable codes; paths, tracebacks
+and tokens are never logged or returned. Tool policy `ask` is reported as
+`approval_required` (403) over REST; use allow/deny policies or local
+approval instead. REST requests use their own journal namespace
+(`rest:` scope fingerprint), so request IDs cannot collide with stdin,
+Docs or Sheets traffic. The journal stays authoritative across restarts.
 
 ## Desktop panel (experimental)
 
