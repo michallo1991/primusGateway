@@ -10,10 +10,6 @@ import sqlite3
 import time
 
 
-class ReloadRequested(Exception):
-    """Raised internally when a cooperative reload was requested."""
-
-
 def _requested(callback):
     if callback is None:
         return False
