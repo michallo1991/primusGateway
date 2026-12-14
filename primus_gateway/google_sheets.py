@@ -8,6 +8,8 @@ import json
 import re
 import time
 
+from .transport import PollSchedule, serve_loop
+
 ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 OP = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*")
 DIGEST = re.compile(r"[a-f0-9]{64}")
@@ -281,35 +283,20 @@ class SheetsTransport:
                 break
         return count
 
-    def serve(self, gateway, *, once=False, stop=None):
-        from requests import RequestException
-        delay = 3
-        last_report = None
-        last_mode = None
-        while stop is None or not stop():
-            try:
-                self.poll(gateway)
-                now = time.monotonic()
-                stats = self.last_stats
-                if self.idle_fast and self.report and (last_report is None or now - last_report >= 30
-                        or stats['read_mode'] != last_mode):
-                    self.report(f"Sheets poll | mode={stats['read_mode']} | "
-                                f"reads={stats['read_calls']} | bytes={stats['read_bytes']} | "
-                                f"pending={stats['pending']}")
-                    last_report = now
-                    last_mode = stats['read_mode']
-                delay = 3
-            except RequestException as exc:
-                status = getattr(getattr(exc, "response", None), "status_code", None)
-                if once or (status is not None and status < 500 and status not in (409, 429)):
-                    raise
-                delay = min(delay * 2, 60)
-            if once:
-                return
-            for _ in range(delay):
-                if stop is not None and stop():
-                    return
-                time.sleep(1)
+    def serve(self, gateway, *, once=False, stop=None, reload=None, log=None,
+              schedule=None, adaptive=False, on_idle=None):
+        """Poll the Sheets mailbox until stopped or reloaded.
+
+        ``adaptive`` keeps the fixed 3 s interval as the default. The optional
+        ``on_idle`` callback runs after an idle poll, so a caller can mirror
+        large completed responses without delaying the mailbox write.
+        """
+        return serve_loop(
+            lambda: self.poll(gateway),
+            once=once, stop=stop, reload=reload, log=log or self.report,
+            schedule=schedule or PollSchedule(adaptive=adaptive),
+            stats=lambda: self.last_stats, on_idle=on_idle,
+        )
 
 
 def create_mailbox(session, title):

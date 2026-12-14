@@ -1,4 +1,4 @@
-# Primus Gateway — universal 0.2
+# Primus Gateway — universal 0.3
 
 Independent local tool gateway. Google Docs is one transport, Git is one
 optional plugin. No imports from World of Primus, no Gemini API key, no
@@ -81,8 +81,11 @@ that can read and append Google Docs. Stop with Ctrl+C.
 Use a fresh private document for each repository or permission change.
 Do not run multiple workers against one document. Polling retries
 revision/network conflicts using a durable response journal. Mailboxes are
-limited to 500,000 characters; rotate to a fresh document before reaching
-that limit. The current prototype does not automatically archive Docs.
+limited to 500,000 characters. Use `--archive-docs` to enable explicit,
+journal-verified archiving of old complete pairs when the document is idle
+and above 350,000 UTF-16 units; the newest three pairs and all notes or
+pending requests are kept. Without that option, rotate to a fresh document
+before the hard limit.
 
 **Security:** every document editor can issue requests, every reader can
 see the results, and Google retains document version history. A document
@@ -94,8 +97,8 @@ plugin code is trusted Python code, not sandboxed. The registry only
 exposes explicitly enabled read-only tools. No Git writes, shell tool or
 remote Git operations. MCP server execution must be explicitly configured
 by the local operator; the configured server itself is trusted code and
-is not sandboxed. No automatic cleanup/rotation of the document or
-journal yet.
+is not sandboxed. There is no automatic document rotation and the local
+journal is never pruned automatically; Docs archiving is opt-in.
 
 ## Plugin contract
 
@@ -126,10 +129,10 @@ The gateway never loads every installed plugin automatically.
 python -m unittest discover -s tests -v
 ```
 
-Planned: automated mailbox rotation, config profiles, policy-bound
-local approvals, richer MCP compatibility, GUI, and only then a separate
-Primus campaign adapter. Keep the existing campaign
-gateway and its journal untouched until migration tests pass.
+Planned: automatic Sheets rotation, richer MCP compatibility, and only
+then a separate Primus campaign adapter. The standalone transport is
+already reusable by a campaign without importing campaign data or state.
+Keep the existing campaign journal untouched until migration tests pass.
 
 ## Development
 
@@ -174,9 +177,13 @@ The local RPC journal remains authoritative for retries. A conflicting ID,
 edited completed request or incomplete response stops processing rather than
 guessing. Use one worker and a new sheet for each configuration/permission
 change. Sheets and Docs have separate journal namespaces and OAuth caches.
-No automatic mailbox rotation or archive yet (4,000 rows per tab; reserve
-space for a maximum-sized response). Reads currently fetch both tabs as
-one batch, not a cursor. A compromised spreadsheet editor can forge
+Add `--readback` to mirror responses longer than 12,000 characters into a
+fresh private Docs document, verify the full payload by reading it back,
+and cache only the document link in SQLite. Readback creation is best-effort
+between polls and never blocks the mailbox write. There is no automatic
+Sheets rotation or archive yet (4,000 rows per tab; reserve space for a
+maximum-sized response). Reads currently fetch both tabs as one batch,
+not a cursor. A compromised spreadsheet editor can forge
 requests and responses; checksums detect accidental corruption, not
 authenticity. Do not reuse the original ad hoc test sheet without matching
 headers and removing its test data; preferably create a fresh mailbox.
@@ -197,6 +204,19 @@ alone are detected on the next full audit (or before any new dispatch),
 not necessarily the very next idle poll. Keep the spreadsheet private and
 append-only. Full polling remains the default; do not enable fast polling
 until tested against your Google API and workload.
+
+### Adaptive polling and cooperative stop
+
+Use `--adaptive-poll` to wait 2 seconds after recent activity, 3 seconds after
+two idle minutes and 6 seconds after ten, paced by actual read calls. HTTP 429
+backs off 15, 30 and 60 seconds; other retryable failures start at 6 seconds.
+Numeric `Retry-After` is honored up to one hour. A locked local journal is
+retried without executing or repeating a request. The fixed 3-second interval
+remains the default.
+
+`--stop-file PATH` and `--reload-file PATH` provide local cooperative control.
+A stop exits normally; a reload exits with code 75 so a supervisor can restart
+the worker after an update. An in-flight Google write is never killed.
 
 ## Desktop panel (experimental)
 

@@ -240,7 +240,8 @@ class Registry:
 
     def call(self, op, args):
         if op == "system.ping" and not args:
-            return {"pong": True, "protocol": 1}
+            from . import PROTOCOL
+            return {"pong": True, "protocol": PROTOCOL}
         if op == "system.capabilities" and not args:
             return {
                 "protocol": 1,
