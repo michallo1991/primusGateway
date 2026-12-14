@@ -188,7 +188,121 @@ def _check_schema(value, schema, depth=0, root=None):
                 raise ToolError("invalid_arguments")
 
 
+SCHEMA_KEYWORDS = frozenset({
+    "$ref", "$defs", "definitions", "type", "const", "enum", "properties",
+    "required", "patternProperties", "additionalProperties", "minProperties",
+    "maxProperties", "items", "minItems", "maxItems", "uniqueItems",
+    "minLength", "maxLength", "pattern", "minimum", "maximum",
+    "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
+    "allOf", "anyOf", "oneOf", "not",
+    # Annotation-only keywords: they never constrain a value, so ignoring
+    # them is not a silently skipped constraint. MCP servers use them freely.
+    "$schema", "$id", "$comment", "title", "description", "default",
+    "examples", "deprecated", "readOnly", "writeOnly",
+})
+SCHEMA_TYPES = frozenset({"object", "array", "string", "integer", "number", "boolean", "null"})
+SCHEMA_MAPS = ("$defs", "definitions", "properties", "patternProperties")
+SCHEMA_LISTS = ("allOf", "anyOf", "oneOf")
+SCHEMA_COUNTS = ("minProperties", "maxProperties", "minItems", "maxItems",
+                 "minLength", "maxLength")
+SCHEMA_NUMBERS = ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum")
+
+
+def validate_schema(schema, depth=0):
+    """Reject a plugin schema this local validator would not fully enforce.
+
+    The caller-side check enforces a documented subset. A schema that used a
+    keyword outside that subset would look validated while its constraint was
+    silently skipped, so registration fails closed instead.
+    """
+    if depth > 24 or not isinstance(schema, dict):
+        raise ValueError("invalid tool schema")
+    unknown = sorted(set(schema) - SCHEMA_KEYWORDS)
+    if unknown:
+        raise ValueError("unsupported schema keyword: " + unknown[0][:64])
+    if "$ref" in schema:
+        reference = schema["$ref"]
+        if not isinstance(reference, str) or not (reference == "#" or reference.startswith("#/")):
+            raise ValueError("invalid schema reference")
+    if "type" in schema:
+        kind = schema["type"]
+        names = kind if isinstance(kind, list) else [kind]
+        if (not names or any(not isinstance(name, str) or name not in SCHEMA_TYPES
+                             for name in names)):
+            raise ValueError("invalid schema type")
+    if "const" in schema:
+        try:
+            encode(schema["const"])
+        except (TypeError, ValueError):
+            raise ValueError("schema const must be JSON serializable") from None
+    if "enum" in schema:
+        if not isinstance(schema["enum"], list) or not schema["enum"]:
+            raise ValueError("invalid schema enum")
+        try:
+            encode(schema["enum"])
+        except (TypeError, ValueError):
+            raise ValueError("schema enum must be JSON serializable") from None
+    for keyword in SCHEMA_MAPS:
+        if keyword in schema:
+            mapping = schema[keyword]
+            if not isinstance(mapping, dict):
+                raise ValueError("schema " + keyword + " must be an object")
+            for key, subschema in mapping.items():
+                if not isinstance(key, str):
+                    raise ValueError("schema keys must be strings")
+                if keyword == "patternProperties":
+                    try:
+                        re.compile(key)
+                    except re.error:
+                        raise ValueError("invalid schema pattern") from None
+                validate_schema(subschema, depth + 1)
+    if "required" in schema:
+        required = schema["required"]
+        if (not isinstance(required, list) or len(set(map(str, required))) != len(required)
+                or any(not isinstance(key, str) for key in required)):
+            raise ValueError("schema required must list unique strings")
+    if "additionalProperties" in schema:
+        additional = schema["additionalProperties"]
+        if isinstance(additional, dict):
+            validate_schema(additional, depth + 1)
+        elif type(additional) is not bool:
+            raise ValueError("schema additionalProperties must be a boolean or object")
+    if "items" in schema:
+        if not isinstance(schema["items"], dict):
+            raise ValueError("only an object items schema is supported")
+        validate_schema(schema["items"], depth + 1)
+    if "not" in schema:
+        validate_schema(schema["not"], depth + 1)
+    for keyword in SCHEMA_LISTS:
+        if keyword in schema:
+            branches = schema[keyword]
+            if not isinstance(branches, list) or not branches:
+                raise ValueError("schema " + keyword + " must be a non-empty list")
+            for branch in branches:
+                validate_schema(branch, depth + 1)
+    for keyword in SCHEMA_COUNTS:
+        if keyword in schema and (type(schema[keyword]) is not int or schema[keyword] < 0):
+            raise ValueError("schema " + keyword + " must be a non-negative integer")
+    for keyword in SCHEMA_NUMBERS:
+        if keyword in schema and not _finite(schema[keyword]):
+            raise ValueError("schema " + keyword + " must be a finite number")
+    if "multipleOf" in schema and not (type(schema["multipleOf"]) in (int, float)
+                                        and schema["multipleOf"] > 0):
+        raise ValueError("schema multipleOf must be positive")
+    if "pattern" in schema:
+        if not isinstance(schema["pattern"], str):
+            raise ValueError("schema pattern must be a string")
+        try:
+            re.compile(schema["pattern"])
+        except re.error:
+            raise ValueError("invalid schema pattern") from None
+    if "uniqueItems" in schema and type(schema["uniqueItems"]) is not bool:
+        raise ValueError("schema uniqueItems must be a boolean")
+
+
 def _finite(value):
+    if type(value) not in (int, float):
+        return False
     try:
         return math.isfinite(value)
     except (OverflowError, TypeError, ValueError):
@@ -224,6 +338,7 @@ class Registry:
             encode(schema)
         except (TypeError, ValueError):
             raise ValueError("schema must be JSON serializable") from None
+        validate_schema(schema)
         if schema.get("type", "object") != "object":
             raise ValueError("tool arguments schema must describe an object")
         if not isinstance(schema.get("properties", {}), dict):

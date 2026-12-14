@@ -106,6 +106,72 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(call("type", {"label": "ok", "optional": 3}),
                          {"error": "invalid_arguments"})
 
+    def test_unsupported_schema_keywords_fail_closed(self):
+        registry = Registry()
+        base = {"type": "object", "properties": {"a": {"type": "string"}}}
+        # A keyword the local validator does not enforce must not look validated.
+        for extra in ({"dependentRequired": {"a": ["b"]}},
+                      {"if": {"required": ["a"]}, "then": {"required": ["b"]}},
+                      {"properties": {"a": {"type": "string", "format": "email"}}},
+                      {"$defs": {"x": {"type": "string", "contentEncoding": "base64"}}}):
+            with self.subTest(extra=extra):
+                schema = dict(base, **extra)
+                with self.assertRaises(ValueError):
+                    registry.add("demo.unsupported", lambda a: a, "demo", schema,
+                                 enabled=True, read_only=True)
+        self.assertEqual(registry.tools, {})
+
+    def test_annotation_keywords_register_like_real_mcp_schemas(self):
+        registry = Registry()
+        schema = {"$schema": "http://json-schema.org/draft-07/schema#", "type": "object",
+                  "title": "Search", "description": "Search things",
+                  "properties": {"q": {"type": "string", "description": "query",
+                                       "default": "x", "examples": ["a"],
+                                       "deprecated": False, "title": "Q"}},
+                  "required": ["q"]}
+        registry.add("demo.annotated", lambda a: a, "demo", schema,
+                     enabled=True, read_only=True)
+        self.assertIn("demo.annotated", registry.tools)
+
+    def test_malformed_schema_keywords_are_rejected_at_registration(self):
+        registry = Registry()
+        for schema in ({"type": "object", "properties": {"a": {"minLength": "2"}}},
+                       {"type": "object", "additionalProperties": "no"},
+                       {"type": "object", "properties": {"a": {"items": True}}},
+                       {"type": "object", "properties": {"a": {"pattern": "("}}},
+                       {"type": "object", "properties": {"a": {"type": "mail"}}},
+                       {"type": "object", "properties": {"a": {"multipleOf": 0}}},
+                       {"type": "object", "properties": {"a": {"minimum": True}}},
+                       {"type": "object", "properties": {"a": {"maximum": False}}},
+                       {"type": "object", "required": ["a", "a"]}):
+            with self.subTest(schema=schema):
+                with self.assertRaises(ValueError):
+                    registry.add("demo.malformed", lambda a: a, "demo", schema,
+                                 enabled=True, read_only=True)
+        self.assertEqual(registry.tools, {})
+
+    def test_supported_schema_still_registers_and_enforces(self):
+        registry = Registry()
+        schema = {"type": "object",
+                  "$defs": {"name": {"type": "string", "minLength": 2, "maxLength": 40}},
+                  "properties": {"name": {"$ref": "#/$defs/name"},
+                                 "tags": {"type": "array", "items": {"type": "string"},
+                                          "maxItems": 3, "uniqueItems": True}},
+                  "required": ["name"],
+                  "additionalProperties": False}
+        registry.add("demo.ok", lambda a: a, "demo", schema, enabled=True, read_only=True)
+        gw = Gateway(registry, ":memory:", "schema-ok")
+        self.addCleanup(gw.close)
+
+        def call(rid, args):
+            return gw.handle(rid, encode({"op": "tools.call",
+                "args": {"tool": "demo.ok", "arguments": args}}))
+        self.assertEqual(call("ok", {"name": "al", "tags": ["x", "y"]}),
+                         {"result": {"name": "al", "tags": ["x", "y"]}})
+        self.assertEqual(call("short", {"name": "a"}), {"error": "invalid_arguments"})
+        self.assertEqual(call("dupe", {"name": "al", "tags": ["x", "x"]}),
+                         {"error": "invalid_arguments"})
+
     def test_invalid_input_is_bounded(self):
         self.assertEqual(self.gateway.handle(None, "{}"), {"error": "invalid_request"})
         self.assertEqual(self.gateway.handle("large", " " * 16001), {"error": "request_too_large"})

@@ -58,7 +58,12 @@ other local configuration as required.
 - Raise `ToolError("stable_error_code")` for expected, safe failures.
 - Declare a JSON Schema object for arguments. The gateway validates a
   bounded subset including primitive types, required/properties,
-  additionalProperties, enums, bounds, unions and local references.
+  additionalProperties, patternProperties, items, bounds, enums, unions,
+  local references and `$defs`. Registration fails closed on any other
+  keyword (`format`, `if`/`then`, `dependentRequired`, tuple `items`,
+  boolean subschemas and similar), so a constraint is never silently
+  skipped while the schema looks validated. Keep unsupported constraints
+  in the handler and document them in the description.
 - Set `enabled=True, read_only=True` only for operations that do not
   modify state. Other tools remain unavailable to the model.
 - Keep secrets out of schemas, descriptions, error messages and results.
