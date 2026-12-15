@@ -169,6 +169,13 @@ class RestGateway:
     def handle_request(self, method, path, headers, body):
         """Dispatch one HTTP request; returns (status, payload) or raises ApiError."""
         parsed = urlparse(path)
+        secret = re.fullmatch(r"/mcp/t/([A-Za-z0-9_-]{1,256})", parsed.path)
+        if secret:
+            # Opt-in secret-URL form for clients that cannot send headers.
+            headers = dict(headers, Authorization="Bearer " + secret[1])
+            parsed = parsed._replace(path="/mcp")
+        if parsed.path == "/mcp":
+            return self._mcp(method, headers, body)
         if parsed.path == "/api/v1/health" and method == "GET":
             return 200, {"status": "healthy", "protocol": PROTOCOL}
         if parsed.path == "/api/v1/openapi.json" and method == "GET":
@@ -217,6 +224,17 @@ class RestGateway:
             self._authorize(meta, self._scope_for(name))
         raw = encode({"op": "tools.batch", "args": {"calls": calls}})
         return self._delegate(request_id, raw)
+
+    def _mcp(self, method, headers, body):
+        """Minimal MCP server (streamable HTTP, JSON responses, tools only)."""
+        from .mcp_server import handle
+        if method != "POST":
+            raise ApiError(405, "method_not_allowed", "use POST")
+        meta = self.authenticate(headers)
+        self._authorize(meta, "read")
+        message = self._parse_body(body)
+        request_id = self._request_id(headers)
+        return handle(self, meta, request_id, message)
 
     @staticmethod
     def _int_param(query, key, default):
@@ -380,6 +398,11 @@ class RestRequestHandler(BaseHTTPRequestHandler):
         self.server.log_access(method, urlparse(self.path).path, status, duration)
 
     def _respond(self, status, payload):
+        if payload is None:
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         try:
             data = encode(payload).encode("utf-8")
         except (TypeError, ValueError):

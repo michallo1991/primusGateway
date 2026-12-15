@@ -102,6 +102,10 @@ by the local operator; the configured server itself is trusted code and
 is not sandboxed. There is no automatic document rotation and the local
 journal is never pruned automatically; Docs archiving is opt-in.
 
+## SillyTavern headless mode (alpha)
+
+Read-only `st.*` tools plus an MCP endpoint let any client play with SillyTavern cards and lorebooks without SillyTavern running. See [ST_HEADLESS.md](ST_HEADLESS.md).
+
 ## Plugin contract
 
 Create a local Python adapter with register(registry) and call

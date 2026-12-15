@@ -74,6 +74,8 @@ def main():
     parser.add_argument("--mcp-server", action="append", default=[], help="Additional stdio server as JSON name/command/args; repeatable")
     parser.add_argument("--plugin", action="append", default=[],
                         help="Explicitly load an installed plugin entry point; repeatable")
+    parser.add_argument("--st-library", type=Path,
+                        help="Directory of SillyTavern cards/lorebooks/personas for the read-only headless st.* tools")
     parser.add_argument("--tool-policy", help="Exact-name JSON object: allow, ask or deny; unlisted tools denied")
     parser.add_argument("--local-approval", action="store_true", help="Open a local approval window for ask tools")
     discovery = parser.add_mutually_exclusive_group()
@@ -182,6 +184,12 @@ def main():
     registry = Registry(policy=policy, approve=approve)
     if repo_root:
         GitPlugin(repo_root, args.allow).register(registry)
+    if args.st_library:
+        from .st_headless import SillyTavernHeadless
+        try:
+            SillyTavernHeadless(args.st_library).register(registry)
+        except ValueError:
+            parser.error("SillyTavern library directory does not exist")
     if args.plugin:
         try:
             load_plugins(registry, args.plugin)
@@ -208,7 +216,7 @@ def main():
             _prepare_private_storage(database)
         except OSError:
             parser.error("local journal directory must be private; choose a new private folder or restrict its permissions")
-        scope_fields = [str(repo_root) if repo_root else None, sorted(args.allow), sorted(args.plugin),
+        scope_fields = [str(repo_root) if repo_root else None, sorted(args.allow), sorted(args.plugin), str(args.st_library.resolve()) if args.st_library else None,
                         [args.mcp_command, args.mcp_arg, args.mcp_name] if args.mcp_command else None]
         if extras:
             scope_fields.append({'mcp_servers': extras})
