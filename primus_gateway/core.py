@@ -325,14 +325,17 @@ class Registry:
     def visible(self, name):
         return self.permission(name) != "deny"
 
-    def add(self, name, handler, description, schema, *, enabled=False, read_only=False):
+    def add(self, name, handler, description, schema, *, enabled=False, read_only=False,
+            writes_local=False):
         if (not isinstance(name, str)
                 or not re.fullmatch(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+", name)
                 or name in self.tools):
             raise ValueError("invalid or duplicate tool name")
         if not callable(handler) or not isinstance(description, str) or not description.strip():
             raise ValueError("invalid tool definition")
-        if type(enabled) is not bool or type(read_only) is not bool or not isinstance(schema, dict):
+        if (type(enabled) is not bool or type(read_only) is not bool
+                or type(writes_local) is not bool or not isinstance(schema, dict)
+                or (read_only and writes_local)):
             raise ValueError("invalid tool policy or schema")
         try:
             encode(schema)
@@ -349,8 +352,8 @@ class Registry:
         self.tools[name] = (
             handler,
             {"name": name, "description": description[:500], "arguments": public,
-             "read_only": read_only},
-            enabled and read_only,
+             "read_only": read_only, "writes_local": writes_local},
+            enabled and (read_only or writes_local),
         )
 
     def call(self, op, args):
