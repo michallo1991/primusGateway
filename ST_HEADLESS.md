@@ -29,6 +29,26 @@ and `{{user}}` macros, V2 cards with embedded `character_book`, standalone
 lorebook exports. **Not implemented:** sticky/cooldown/delay, inclusion groups,
 vector matching, scripts, regex scripts, presets (prompt order) and swipes.
 
+### Chat storage (opt-in writes)
+
+With `--st-chats` (requires `--st-library`) four more tools appear under
+`<library>/chats/<name>.jsonl`, in SillyTavern's own JSONL chat format:
+
+| Tool | Scope | Purpose |
+|---|---|---|
+| `st.chat.list`, `st.chat.read` | read | List chats, read messages (paged) |
+| `st.chat.open` | write | Create a chat for a card, or return the existing one |
+| `st.chat.append` | write | Append 1-8 messages; `expected_count` must match the stored count |
+
+`st.assemble` then takes `chat` instead of `history`, so the model only sends
+the new messages. Append-only: nothing is rewritten or deleted, files are 0600,
+capped at 20 MB, names are validated (no paths). `expected_count` makes retries
+safe: a repeated append fails with `count_mismatch` instead of duplicating turns.
+Write tools need a token with the `write` scope; without `--st-chats` they do not
+exist. The files open in SillyTavern and feed its stenogram importers, so
+campaign canon still goes through your normal reviewed save path; the gateway
+never commits anywhere.
+
 ## Run
 
 ```bash
@@ -75,6 +95,6 @@ out of connectors you do not trust.
   Clipped entries are flagged and readable in full through `st.entry`. A real
   campaign card (2 MB of lore, 12 constant entries up to 278 kB) is thus reduced
   from ~200 kB to the configured budget; raise the limits for large-context models.
-- Persistence of the chat (journaled append tool) and write approval are not yet
-  implemented; the chat lives in the client conversation.
+- Chat storage is local and append-only; no rewind/swipe, and no link to a
+  campaign's own turn journal (that stays in the campaign's tooling).
 - No OAuth; ChatGPT "no auth" connectors must rely on the secret-URL form.

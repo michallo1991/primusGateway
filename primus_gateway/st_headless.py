@@ -28,8 +28,10 @@ timed effects (sticky/cooldown/delay), inclusion groups, vector matching and
 scripts are not.
 """
 import json
+import os
 import random
 import re
+import time
 from pathlib import Path
 
 from .core import ToolError
@@ -331,11 +333,105 @@ MESSAGE = {"type": "object", "properties": {
 NAME_SCHEMA = {"type": "string", "minLength": 1, "maxLength": 100}
 
 
-class SillyTavernHeadless:
-    """Registers the read-only ``st.*`` tools for one library directory."""
+MAX_CHAT_BYTES = 20_000_000
+MAX_APPEND = 8
 
-    def __init__(self, library):
+
+class ChatStore:
+    """SillyTavern-format chat files (JSONL) under ``<library>/chats``.
+
+    Line 1 is the metadata header, every other line one message with the
+    fields SillyTavern writes (``name``, ``is_user``, ``is_system``,
+    ``send_date``, ``mes``), so a chat can be opened in SillyTavern or fed to
+    its existing stenogram importer.  Appends are the only mutation: nothing
+    is rewritten or deleted.
+    """
+
+    def __init__(self, root):
+        self.dir = Path(root) / "chats"
+
+    def path(self, name):
+        if not isinstance(name, str) or not NAME.fullmatch(name):
+            raise ToolError("invalid_arguments")
+        return self.dir / (name + ".jsonl")
+
+    def names(self):
+        if not self.dir.is_dir():
+            return []
+        return sorted(p.stem for p in self.dir.glob("*.jsonl")
+                      if p.is_file() and not p.is_symlink() and NAME.fullmatch(p.stem))
+
+    def read(self, name):
+        path = self.path(name)
+        try:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_CHAT_BYTES:
+                raise ToolError("not_found")
+            rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        except ToolError:
+            raise
+        except (OSError, ValueError):
+            raise ToolError("invalid_library_file") from None
+        if not rows or not isinstance(rows[0], dict) or "chat_metadata" not in rows[0]:
+            raise ToolError("invalid_library_file")
+        return rows[0], rows[1:]
+
+    def create(self, name, character, user):
+        path = self.path(name)
+        self.dir.mkdir(parents=True, exist_ok=True)
+        header = {"user_name": user, "character_name": character, "create_date": _now(),
+                  "chat_metadata": {"primus_headless": True}}
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            return False
+        except OSError:
+            raise ToolError("storage_unavailable") from None
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(header, ensure_ascii=False) + "\n")
+        return True
+
+    def append(self, name, rows):
+        path = self.path(name)
+        data = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+        try:
+            if path.stat().st_size + len(data.encode("utf-8")) > MAX_CHAT_BYTES:
+                raise ToolError("chat_too_large")
+            with open(path, "a", encoding="utf-8") as handle:
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+        except ToolError:
+            raise
+        except OSError:
+            raise ToolError("storage_unavailable") from None
+
+
+def _now():
+    return time.strftime("%Y-%m-%d@%Hh%Mm%Ss", time.localtime())
+
+
+def chat_messages(header, rows):
+    """ST chat rows -> role/content history."""
+    out = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("mes"), str):
+            continue
+        role = "system" if row.get("is_system") else "user" if row.get("is_user") else "assistant"
+        out.append({"role": role, "content": row["mes"]})
+    return out
+
+
+class SillyTavernHeadless:
+    """Registers the ``st.*`` tools for one library directory.
+
+    Everything is read-only unless ``chats=True``; then ``st.chat.open`` and
+    ``st.chat.append`` may create and append to chat files in the library.
+    """
+
+    def __init__(self, library, *, chats=False):
         self.library = Library(library)
+        self.chats = ChatStore(self.library.root)
+        self.writable = bool(chats)
 
     def register(self, registry):
         add = lambda name, handler, text, schema: registry.add(
@@ -360,11 +456,33 @@ class SillyTavernHeadless:
                      "user_name": {"type": "string", "maxLength": 100},
                      "user_description": {"type": "string", "maxLength": 8000},
                      "history": {"type": "array", "items": MESSAGE, "maxItems": MAX_HISTORY},
+                     "chat": NAME_SCHEMA,
                      "scan_depth": {"type": "integer", "minimum": 0, "maximum": 50},
                      "max_lore_chars": {"type": "integer", "minimum": 0, "maximum": 100000},
                      "max_history_chars": {"type": "integer", "minimum": 1000, "maximum": 400000},
                      "max_entry_chars": {"type": "integer", "minimum": 0, "maximum": 100000},
-                     "recursive": {"type": "boolean"}}, ["card", "history"]))
+                     "recursive": {"type": "boolean"}}, ["card"]))
+        add("st.chat.list", self.chat_list, "List stored chats.", _object({}))
+        add("st.chat.read", self.chat_read,
+            "Read stored chat messages (newest last), paged by offset.",
+            _object({"chat": NAME_SCHEMA, "offset": {"type": "integer", "minimum": 0},
+                     "limit": {"type": "integer", "minimum": 1, "maximum": 100}}, ["chat"]))
+        if self.writable:
+            registry.add(
+                "st.chat.open", self.chat_open,
+                "Create a stored chat for a card, or return the existing one (idempotent). "
+                "Returns the message count needed by st.chat.append.",
+                _object({"chat": NAME_SCHEMA, "card": NAME_SCHEMA,
+                         "user_name": {"type": "string", "maxLength": 100}}, ["chat", "card"]),
+                enabled=True, writes_local=True)
+            registry.add(
+                "st.chat.append", self.chat_append,
+                "Append 1-8 messages to a stored chat. expected_count must equal the current "
+                "message count (from st.chat.open/read), so a retry can never duplicate turns.",
+                _object({"chat": NAME_SCHEMA, "expected_count": {"type": "integer", "minimum": 0},
+                         "messages": {"type": "array", "items": MESSAGE, "minItems": 1,
+                                      "maxItems": MAX_APPEND}}, ["chat", "expected_count", "messages"]),
+                enabled=True, writes_local=True)
         add("st.entry", self.entry,
             "Read one World Info entry in full, in pages of up to 8000 characters. Use it when "
             "st.assemble reports an entry as clipped.",
@@ -405,7 +523,48 @@ class SillyTavernHeadless:
                              "reason": e["reason"], "content": e["content"]} for e in found],
                 "dropped_for_budget": len(dropped)}
 
+    def chat_list(self, args):
+        return {"chats": self.chats.names(), "writable": self.writable}
+
+    def chat_read(self, args):
+        header, rows = self.chats.read(args["chat"])
+        offset, limit = args.get("offset", 0), args.get("limit", 50)
+        page = [{"role": m["role"], "content": m["content"]}
+                for m in chat_messages(header, rows[offset:offset + limit])]
+        return {"chat": args["chat"], "character": header.get("character_name"),
+                "user": header.get("user_name"), "count": len(rows), "offset": offset,
+                "messages": page, "next": offset + limit if offset + limit < len(rows) else None}
+
+    def chat_open(self, args):
+        data = card_data(self.library.load("cards", args["card"]))
+        created = self.chats.create(args["chat"], data["name"].strip(),
+                                    args.get("user_name") or "User")
+        header, rows = self.chats.read(args["chat"])
+        if header.get("character_name") != data["name"].strip():
+            raise ToolError("chat_card_mismatch")
+        return {"chat": args["chat"], "created": created, "count": len(rows)}
+
+    def chat_append(self, args):
+        header, rows = self.chats.read(args["chat"])
+        if args["expected_count"] != len(rows):
+            raise ToolError("count_mismatch")
+        stamp, out = _now(), []
+        for message in args["messages"]:
+            role = message["role"]
+            user = role == "user"
+            out.append({"name": header.get("user_name") if user else
+                        ("System" if role == "system" else header.get("character_name")),
+                        "is_user": user, "is_system": role == "system", "send_date": stamp,
+                        "mes": message["content"], "extra": {}})
+        self.chats.append(args["chat"], out)
+        return {"chat": args["chat"], "count": len(rows) + len(out)}
+
     def assemble_tool(self, args):
+        if ("history" in args) == ("chat" in args):
+            raise ToolError("invalid_arguments")
+        if "chat" in args:
+            header, rows = self.chats.read(args["chat"])
+            args = dict(args, history=chat_messages(header, rows))
         user = {"name": args.get("user_name"), "description": args.get("user_description")}
         if "persona" in args:
             persona = self.library.load("personas", args["persona"])

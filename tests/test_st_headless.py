@@ -121,6 +121,93 @@ class Headless(unittest.TestCase):
         self.assertIn(pool["outcome"], ("success", "failure", "botch"))
 
 
+class Chats(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        make_library(Path(self.tmp.name))
+
+    def registry(self, chats):
+        registry = Registry()
+        SillyTavernHeadless(self.tmp.name, chats=chats).register(registry)
+        return registry
+
+    @staticmethod
+    def call(registry, tool, **arguments):
+        return registry.call("tools.call", {"tool": tool, "arguments": arguments})
+
+    def test_writes_off_by_default(self):
+        registry = self.registry(False)
+        self.assertFalse(registry.visible("st.chat.append"))
+        self.assertFalse(registry.visible("st.chat.open"))
+        self.assertTrue(registry.visible("st.chat.list"))
+
+    def test_open_append_assemble_roundtrip_and_st_format(self):
+        r = self.registry(True)
+        opened = self.call(r, "st.chat.open", chat="run1", card="Mira", user_name="Val")
+        self.assertEqual((opened["created"], opened["count"]), (True, 0))
+        self.assertFalse(self.call(r, "st.chat.open", chat="run1", card="Mira")["created"])
+        done = self.call(r, "st.chat.append", chat="run1", expected_count=0, messages=[
+            {"role": "user", "content": "We reach the harbor."},
+            {"role": "assistant", "content": "Rain hammers the pier."}])
+        self.assertEqual(done["count"], 2)
+        out = self.call(r, "st.assemble", card="Mira", chat="run1")
+        self.assertEqual([m["role"] for m in out["history"]], ["user", "assistant"])
+        self.assertIn(1, [e["id"] for e in out["activated"]])
+        lines = (Path(self.tmp.name) / "chats" / "run1.jsonl").read_text(encoding="utf-8").splitlines()
+        header, first, second = [json.loads(x) for x in lines]
+        self.assertIn("chat_metadata", header)
+        self.assertEqual((first["name"], first["is_user"], first["mes"]), ("Val", True, "We reach the harbor."))
+        self.assertEqual((second["name"], second["is_user"]), ("Mira", False))
+        page = self.call(r, "st.chat.read", chat="run1", offset=1, limit=5)
+        self.assertEqual((page["count"], len(page["messages"]), page["next"]), (2, 1, None))
+
+    def test_retry_cannot_duplicate_and_validation(self):
+        from primus_gateway.core import ToolError
+        r = self.registry(True)
+        self.call(r, "st.chat.open", chat="run2", card="Mira")
+        msg = [{"role": "user", "content": "hi"}]
+        self.call(r, "st.chat.append", chat="run2", expected_count=0, messages=msg)
+        with self.assertRaises(ToolError) as ctx:
+            self.call(r, "st.chat.append", chat="run2", expected_count=0, messages=msg)
+        self.assertEqual(ctx.exception.code, "count_mismatch")
+        for bad in ({"chat": "../x", "expected_count": 0, "messages": msg},
+                    {"chat": "missing", "expected_count": 0, "messages": msg}):
+            with self.assertRaises(ToolError):
+                self.call(r, "st.chat.append", **bad)
+        with self.assertRaises(ToolError):
+            self.call(r, "st.assemble", card="Mira")  # neither history nor chat
+        with self.assertRaises(ToolError):
+            self.call(r, "st.assemble", card="Mira", chat="run2", history=[])
+
+    def test_read_scope_cannot_write_over_mcp(self):
+        from primus_gateway.rest import ApiError
+        registry = self.registry(True)
+        read, rmeta = generate_token(scopes=("read",))
+        write, wmeta = generate_token(scopes=("read", "write"))
+        gateway = Gateway(registry, ":memory:", "chat-test")
+        self.addCleanup(gateway.close)
+        rest = RestGateway(gateway, {read: rmeta, write: wmeta})
+
+        def rpc(token, name, arguments):
+            body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {"name": name, "arguments": arguments}}
+            return rest.handle_request("POST", "/mcp", {"Authorization": "Bearer " + token},
+                                       json.dumps(body).encode())
+
+        args = {"chat": "run3", "card": "Mira"}
+        with self.assertRaises(ApiError) as ctx:
+            rpc(read, "st_chat_open", args)
+        self.assertEqual(ctx.exception.status, 403)
+        _, ok = rpc(write, "st_chat_open", args)
+        self.assertFalse(ok["result"]["isError"])
+        _, listing = rest.handle_request("POST", "/mcp", {"Authorization": "Bearer " + write},
+                                         json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}).encode())
+        flags = {t["name"]: t["annotations"]["readOnlyHint"] for t in listing["result"]["tools"]}
+        self.assertFalse(flags["st_chat_append"])
+        self.assertTrue(flags["st_assemble"])
+
+
 class McpEndpoint(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -129,7 +216,9 @@ class McpEndpoint(unittest.TestCase):
         registry = Registry()
         SillyTavernHeadless(self.tmp.name).register(registry)
         self.token, meta = generate_token(scopes=("read",))
-        self.rest = RestGateway(Gateway(registry, ":memory:", "mcp-test"), {self.token: meta})
+        gateway = Gateway(registry, ":memory:", "mcp-test")
+        self.addCleanup(gateway.close)
+        self.rest = RestGateway(gateway, {self.token: meta})
         self.headers = {"Authorization": "Bearer " + self.token}
 
     def rpc(self, method, params=None, ident=1, headers=None, path="/mcp"):
