@@ -18,6 +18,7 @@ ChatGPT / any MCP or REST client  --HTTPS-->  primus-gateway --rest  -->  st.* t
 | `st.card` | Name, first message, lore entry count |
 | `st.lore` | Which World Info entries a text snippet triggers |
 | `st.assemble` | Full context for the next reply: system prompt, activated World Info, trimmed history, post-history instructions, first message |
+| `st.entry` | Read one World Info entry in full, paged (8000 chars), when `st.assemble` marks it `clipped` |
 | `st.roll` | `2d6+1` formulas or k10 pools (ones cancel successes). Journaled: replaying a request ID replays the roll |
 
 The engine is stateless: the client sends the whole chat history to
@@ -69,8 +70,11 @@ out of connectors you do not trust.
 
 ## Known limits / next steps
 
-- A rich card can be huge (a real campaign card produced a ~200 kB system prompt);
-  next: section selection and size limits per section.
+- Size control: each entry is clipped to `max_entry_chars` (default 3000) and the
+  lore total to `max_lore_chars` (default 8000); constant entries count too.
+  Clipped entries are flagged and readable in full through `st.entry`. A real
+  campaign card (2 MB of lore, 12 constant entries up to 278 kB) is thus reduced
+  from ~200 kB to the configured budget; raise the limits for large-context models.
 - Persistence of the chat (journaled append tool) and write approval are not yet
   implemented; the chat lives in the client conversation.
 - No OAuth; ChatGPT "no auth" connectors must rely on the secret-URL form.

@@ -92,6 +92,19 @@ class Headless(unittest.TestCase):
         self.assertTrue(out["stats"]["truncated"])
         self.assertTrue(out["history"][-1]["content"].startswith("m009"))
 
+    def test_clipping_and_entry_paging(self):
+        big = {"data": dict(CARD["data"], character_book={"entries": [
+            {"id": 9, "keys": [], "constant": True, "content": "L" * 20000, "enabled": True}]})}
+        (Path(self.tmp.name) / "cards" / "Big.json").write_text(json.dumps(big), encoding="utf-8")
+        out = self.call("st.assemble", card="Big", history=[], max_entry_chars=1000)
+        self.assertTrue(out["activated"][0]["clipped"])
+        self.assertLess(out["stats"]["system_chars"], 3000)
+        page = self.call("st.entry", card="Big", id=9, offset=8000)
+        self.assertEqual((page["total_chars"], len(page["text"]), page["next"]), (20000, 8000, 16000))
+        self.assertIsNone(self.call("st.entry", card="Big", id=9, offset=16000)["next"])
+        tight = self.call("st.assemble", card="Big", history=[], max_entry_chars=0, max_lore_chars=5000)
+        self.assertEqual(len(tight["dropped_for_budget"]), 1)
+
     def test_path_traversal_and_missing(self):
         from primus_gateway.core import ToolError
         for bad in ("../x", "a/b", ".hidden"):

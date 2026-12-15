@@ -164,13 +164,26 @@ def activates(entry, text):
     return "keyword"
 
 
+TRUNCATED = "\n[... truncated; read the rest with st.entry]"
+
+
+def clip(entries, limit):
+    """Cap each entry's text; the full text stays reachable through st.entry."""
+    out = []
+    for entry in entries:
+        if limit and len(entry["content"]) > limit:
+            entry = dict(entry, content=entry["content"][:limit] + TRUNCATED, clipped=True)
+        out.append(entry)
+    return out
+
+
 def scan(entries, messages, *, scan_depth=4, max_chars=8000, recursive=True):
     """SillyTavern-style World Info activation.
 
     Scans the last ``scan_depth`` messages, then (if ``recursive``) up to three
     more passes over the content of already activated entries.  When the
-    ``max_chars`` budget is exceeded, entries with a higher insertion order
-    are kept first.  Returns (activated, dropped).
+    ``max_chars`` budget is exceeded, constant entries, then entries with a higher
+    insertion order, are kept first.  Returns (activated, dropped).
     """
     window = "\n".join(m["content"] for m in messages[-scan_depth:]) if scan_depth else ""
     active, seen = [], set()
@@ -190,11 +203,11 @@ def scan(entries, messages, *, scan_depth=4, max_chars=8000, recursive=True):
         pool = window + "\n" + "\n".join(e["content"] for _, e in fresh if not e["no_recurse"])
         if not recursive:
             break
-    ranked = sorted(active, key=lambda pair: (-pair[1]["order"], pair[0]))
+    ranked = sorted(active, key=lambda pair: (not pair[1]["constant"], -pair[1]["order"], pair[0]))
     kept, dropped, used = [], [], 0
     for number, entry in ranked:
         size = len(entry["content"])
-        if used + size > max_chars and not entry["constant"]:
+        if used + size > max_chars:
             dropped.append(entry)
         else:
             used += size
@@ -222,7 +235,8 @@ def check_history(history):
 
 
 def assemble(card, books, user, history, *, scan_depth=4, max_lore_chars=8000,
-             max_history_chars=60000, recursive=True, include_greeting=True):
+             max_history_chars=60000, recursive=True, include_greeting=True,
+             max_entry_chars=3000):
     data = card_data(card)
     char = data["name"].strip()
     uname = user.get("name") or "User"
@@ -231,7 +245,7 @@ def assemble(card, books, user, history, *, scan_depth=4, max_lore_chars=8000,
         entries.extend(normalize_entries(book, name))
     messages = check_history(history)
     depth = scan_depth if scan_depth is not None else 4
-    active, dropped = scan(entries, messages, scan_depth=depth,
+    active, dropped = scan(clip(entries, max_entry_chars), messages, scan_depth=depth,
                            max_chars=max_lore_chars, recursive=recursive)
 
     def block(title, value):
@@ -269,7 +283,8 @@ def assemble(card, books, user, history, *, scan_depth=4, max_lore_chars=8000,
         "post_history": macros(data.get("post_history_instructions") or "", char, uname).strip(),
         "first_message": greeting,
         "activated": [{"book": e["book"], "id": e["id"], "comment": e["comment"],
-                       "reason": e["reason"], "chars": len(e["content"])} for e in active],
+                       "reason": e["reason"], "chars": len(e["content"]),
+                       "clipped": bool(e.get("clipped"))} for e in active],
         "dropped_for_budget": [{"book": e["book"], "id": e["id"], "comment": e["comment"]}
                                for e in dropped],
         "stats": {"entries": len(entries), "system_chars": len(system),
@@ -348,7 +363,14 @@ class SillyTavernHeadless:
                      "scan_depth": {"type": "integer", "minimum": 0, "maximum": 50},
                      "max_lore_chars": {"type": "integer", "minimum": 0, "maximum": 100000},
                      "max_history_chars": {"type": "integer", "minimum": 1000, "maximum": 400000},
+                     "max_entry_chars": {"type": "integer", "minimum": 0, "maximum": 100000},
                      "recursive": {"type": "boolean"}}, ["card", "history"]))
+        add("st.entry", self.entry,
+            "Read one World Info entry in full, in pages of up to 8000 characters. Use it when "
+            "st.assemble reports an entry as clipped.",
+            _object({"card": NAME_SCHEMA, "lorebook": NAME_SCHEMA,
+                     "id": {"type": ["integer", "string"]},
+                     "offset": {"type": "integer", "minimum": 0}}, ["id"]))
         add("st.roll", self.roll_tool,
             "Roll dice: formula like 2d6+1, or k10 pool (pool, difficulty) with ones cancelling successes.",
             {"type": "object", "properties": {
@@ -395,7 +417,26 @@ class SillyTavernHeadless:
                         args["history"], scan_depth=args.get("scan_depth", 4),
                         max_lore_chars=args.get("max_lore_chars", 8000),
                         max_history_chars=args.get("max_history_chars", 60000),
+                        max_entry_chars=args.get("max_entry_chars", 3000),
                         recursive=args.get("recursive", True))
+
+    def entry(self, args):
+        if ("card" in args) == ("lorebook" in args):
+            raise ToolError("invalid_arguments")
+        if "card" in args:
+            book = card_data(self.library.load("cards", args["card"])).get("character_book")
+            label = "card"
+        else:
+            book, label = self.library.load("lorebooks", args["lorebook"]), args["lorebook"]
+        for item in normalize_entries(book, label):
+            if item["id"] == args["id"]:
+                offset = args.get("offset", 0)
+                text = item["content"]
+                return {"book": label, "id": item["id"], "comment": item["comment"],
+                        "total_chars": len(text), "offset": offset,
+                        "text": text[offset:offset + 8000],
+                        "next": offset + 8000 if offset + 8000 < len(text) else None}
+        raise ToolError("not_found")
 
     def roll_tool(self, args):
         return roll(args)
