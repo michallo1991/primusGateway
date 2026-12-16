@@ -30,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from . import PROTOCOL, RELEASE
-from .core import MAX_REQUEST, Gateway, ToolError, encode, unique
+from .core import MAX_REQUEST, PAGE_TOOL, Gateway, ToolError, encode, unique
 
 MAX_TOKEN_LENGTH = 256
 MAX_TOOL_NAME_LENGTH = 200
@@ -52,6 +52,7 @@ ERROR_STATUS = {
     "outcome_unknown": 409,
     "journal_unavailable": 503,
     "response_too_large": 500,
+    "unknown_request": 404,
     "tool_failed": 500,
     "invalid_tool_schema": 500,
 }
@@ -138,6 +139,8 @@ class RestGateway:
 
     def _scope_for(self, name):
         """Read-only tools need read scope; everything else needs write scope."""
+        if name == PAGE_TOOL:
+            return "read"
         entry = self.gateway.registry.tools.get(name)
         if entry is None or not entry[1].get("read_only"):
             return "write"
@@ -207,8 +210,11 @@ class RestGateway:
             if not isinstance(name, str) or not 1 <= len(name) <= MAX_TOOL_NAME_LENGTH:
                 raise ApiError(400, "invalid_request", "invalid tool name")
             self._authorize(meta, self._scope_for(name))
-            raw = encode({"op": "tools.call",
-                          "args": {"tool": name, "arguments": request["arguments"]}})
+            if name == PAGE_TOOL:  # built-in: reads the caller's own journaled result
+                raw = encode({"op": "response.page", "args": request["arguments"]})
+            else:
+                raw = encode({"op": "tools.call",
+                              "args": {"tool": name, "arguments": request["arguments"]}})
             return self._delegate(request_id, raw)
         if not isinstance(request, dict) or set(request) != {"calls"}:
             raise ApiError(400, "invalid_request", "body must be exactly {calls}")

@@ -5,8 +5,14 @@ journaled, policy-filtered tools as the REST API.  Resources, prompts and
 sampling are not offered.  Tool names are exposed with ``_`` instead of ``.``
 because several clients accept only ``[A-Za-z0-9_-]``.
 """
-from .core import encode
+from .core import PAGE_TOOL, encode
 
+PAGE_SCHEMA = {"type": "object", "properties": {
+    "request_id": {"type": "string", "maxLength": 128}, "part": {"type": "integer", "minimum": 1}},
+    "required": ["request_id", "part"], "additionalProperties": False}
+PAGE_HELP = ("Fetch one page of a large tool result. When a result is too large the reply is "
+             "{paged:{request_id,part,parts,sha256,data}}: call this with that request_id and part=2..parts, "
+             "concatenate every data, verify sha256 and parse the JSON ({result:...}).")
 VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 
 
@@ -16,7 +22,9 @@ def public_name(name):
 
 def _visible(rest):
     registry = rest.gateway.registry
-    return {public_name(n): n for n in sorted(registry.tools) if registry.visible(n)}
+    names = {public_name(n): n for n in sorted(registry.tools) if registry.visible(n)}
+    names[public_name(PAGE_TOOL)] = PAGE_TOOL
+    return names
 
 
 def _reply(ident, **body):
@@ -50,6 +58,10 @@ def handle(rest, meta, request_id, message):
     if method == "tools/list":
         tools = []
         for public, name in names.items():
+            if name == PAGE_TOOL:
+                tools.append({"name": public, "description": PAGE_HELP, "inputSchema": PAGE_SCHEMA,
+                              "annotations": {"readOnlyHint": True}})
+                continue
             info = registry.tools[name][1]
             tools.append({"name": public, "description": info["description"],
                           "inputSchema": info["arguments"],
@@ -62,7 +74,8 @@ def handle(rest, meta, request_id, message):
             return _error(ident, -32602, "unknown tool or invalid arguments")
         try:
             rest._authorize(meta, rest._scope_for(name))
-            raw = encode({"op": "tools.call", "args": {"tool": name, "arguments": arguments}})
+            raw = (encode({"op": "response.page", "args": arguments}) if name == PAGE_TOOL else
+                   encode({"op": "tools.call", "args": {"tool": name, "arguments": arguments}}))
             _, result = rest._delegate(request_id, raw)
             text, error = encode(result), False
         except ApiError as exc:
