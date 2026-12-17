@@ -106,6 +106,16 @@ journal is never pruned automatically; Docs archiving is opt-in.
 
 Read-only `st.*` tools plus an MCP endpoint let any client play with SillyTavern cards and lorebooks without SillyTavern running. See [ST_HEADLESS.md](ST_HEADLESS.md).
 
+### Crash between a tool and its journal entry
+
+The gateway reserves a request ID before running a tool and stores the result
+afterwards. If the process dies in between, a retry of the same ID reports
+`outcome_unknown`, because the effect may already have happened. A tool that
+is itself idempotent per request ID (it keeps its own durable receipt, like the
+Primus campaign bridge) can opt in with `Registry.add(..., replay_safe=True)`
+(0.5.3+): the retry then runs it again and gets its stored receipt, so the
+client is never stuck. Do not set the flag on a tool without such a receipt.
+
 ## Plugin contract
 
 Create a local Python adapter with register(registry) and call
