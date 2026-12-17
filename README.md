@@ -180,9 +180,14 @@ tabs require exact headers:
 The gateway only appends response rows using RAW writes; the request
 Status stays PENDING, and response completeness determines completion.
 Responses larger than 12,000 JSON characters are split and checksummed.
-The local RPC journal remains authoritative for retries. A conflicting ID,
-edited completed request or incomplete response stops processing rather than
-guessing. Use one worker and a new sheet for each configuration/permission
+The local RPC journal remains authoritative for retries. An incomplete or
+damaged response, a bad header or an incomplete row stops processing rather
+than guessing. A bad *request* no longer stops the worker (0.5.2+): a
+conflicting ID, an invalid row or an edited completed request is quarantined.
+None of its variants is executed (a completed one is never re-run), it is
+logged once, and an unanswered ID gets an `ERROR` row `request_id_conflict`
+so the client resends under a new ID. Preparation and migration still use the
+strict `snapshot()` and fail on any such row. Use one worker and a new sheet for each configuration/permission
 change. Sheets and Docs have separate journal namespaces and OAuth caches.
 Add `--readback` to mirror responses longer than 12,000 characters into a
 fresh private Docs document, verify the full payload by reading it back,

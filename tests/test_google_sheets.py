@@ -143,20 +143,53 @@ class SheetsTest(unittest.TestCase):
         self.assertEqual(transport.poll(self.gateway), 0)
         self.assertEqual(len(messages), 1)
 
-    def test_conflict_blocks_before_execution(self):
+    def test_strict_snapshot_still_rejects_conflicts_and_edits(self):
         self.session.requests.extend([
             ["same", "system.ping", "{}", "PENDING"],
             ["same", "tools.list", "{}", "PENDING"],
         ])
         with self.assertRaisesRegex(ValueError, "conflicting request ID"):
-            self.transport.poll(self.gateway)
-        self.assertEqual(self.session.writes, [])
+            self.transport.snapshot()
+        with self.assertRaisesRegex(ValueError, "conflicting request ID"):
+            requests_from(self.session.requests)
 
-    def test_completed_request_edit_blocks(self):
+    def test_conflicting_id_is_quarantined_and_other_requests_still_run(self):
+        messages = []
+        transport = SheetsTransport(self.session, "abc", report=messages.append)
+        self.session.requests.extend([
+            ["same", "system.ping", "{}", "PENDING"],
+            ["same", "tools.list", "{}", "PENDING"],
+            ["good", "tools.call", '{"tool":"demo.echo","arguments":{"value":1}}', "PENDING"],
+        ])
+        self.assertEqual(transport.poll(self.gateway), 1)  # only the good one executed
+        answers = responses_from(self.session.responses)
+        self.assertEqual({"result": {"value": 1}}, answers["good"][1])
+        self.assertEqual("request_id_conflict", answers["same"][1]["error"])
+        self.assertEqual(1, len(self.calls))
+        self.assertEqual(0, transport.poll(self.gateway))  # no repeat answer, no new execution
+        self.assertEqual(1, sum(1 for row in self.session.responses[1:] if row[0] == "same"))
+        self.assertEqual(1, sum("kwarantanna" in m and "same" in m for m in messages))
+
+    def test_edit_of_completed_request_is_isolated_not_rerun(self):
         self.session.requests.append(["a1", "system.ping", "{}", "PENDING"])
         self.transport.poll(self.gateway)
         self.session.requests[-1][1] = "tools.list"
+        self.session.requests.append(["b1", "tools.call", '{"tool":"demo.echo","arguments":{}}', "PENDING"])
+        before = len(self.session.responses)
+        self.assertEqual(self.transport.poll(self.gateway), 1)
+        self.assertEqual(before + 1, len(self.session.responses))  # only b1 added; a1 untouched
         with self.assertRaisesRegex(ValueError, "completed request was modified"):
+            self.transport.snapshot()
+
+    def test_invalid_row_is_isolated_but_structural_damage_still_stops(self):
+        self.session.requests.extend([
+            ["bad1", "not an op!", "{}", "PENDING"],
+            ["good", "tools.call", '{"tool":"demo.echo","arguments":{}}', "PENDING"],
+        ])
+        self.assertEqual(self.transport.poll(self.gateway), 1)
+        self.assertEqual("request_id_conflict", responses_from(self.session.responses)["bad1"][1]["error"])
+        self.session.requests.append(["half", "system.ping"])
+        with self.assertRaisesRegex(ValueError, "incomplete mailbox row"):
             self.transport.poll(self.gateway)
 
     def test_idle_metadata_skips_result_cells(self):

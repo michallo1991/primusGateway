@@ -67,24 +67,43 @@ def _rows(values, header):
             yield row
 
 
-def requests_from(values):
-    requests = {}
+def requests_from(values, quarantine=None):
+    """Parse pending requests.
+
+    Strict by default: any bad row raises. With a ``quarantine`` dict the bad
+    request is isolated instead: its ID (every variant of it) is never executed,
+    the reason is recorded, and other requests stay serviceable. Structural
+    damage (header, incomplete row, mailbox full) always raises.
+    """
+    requests, bad = {}, {}
     for rid, op, args, status in _rows(values, REQUEST_HEADER):
-        if not isinstance(rid, str) or not ID.fullmatch(rid):
-            raise ValueError("invalid request ID")
-        if not isinstance(op, str) or not OP.fullmatch(op) or len(op) > 100:
-            raise ValueError("invalid operation")
-        if status != "PENDING" or not isinstance(args, str) or len(args) > MAX_REQUEST:
-            raise ValueError("invalid request arguments or status")
-        arguments = decode(args)
-        if not isinstance(arguments, dict):
-            raise ValueError("arguments must be a JSON object")
-        raw = canonical({"op": op, "args": arguments})
-        if len(raw) > MAX_REQUEST:
-            raise ValueError("request exceeds transport limit")
-        if rid in requests and requests[rid] != raw:
-            raise ValueError("conflicting request ID")
+        try:
+            if not isinstance(rid, str) or not ID.fullmatch(rid):
+                raise ValueError("invalid request ID")
+            if not isinstance(op, str) or not OP.fullmatch(op) or len(op) > 100:
+                raise ValueError("invalid operation")
+            if status != "PENDING" or not isinstance(args, str) or len(args) > MAX_REQUEST:
+                raise ValueError("invalid request arguments or status")
+            arguments = decode(args)
+            if not isinstance(arguments, dict):
+                raise ValueError("arguments must be a JSON object")
+            raw = canonical({"op": op, "args": arguments})
+            if len(raw) > MAX_REQUEST:
+                raise ValueError("request exceeds transport limit")
+            if rid in requests and requests[rid] != raw:
+                raise ValueError("conflicting request ID")
+        except ValueError as exc:
+            if quarantine is None:
+                raise
+            if isinstance(rid, str) and ID.fullmatch(rid):
+                bad[rid] = str(exc)
+            else:
+                quarantine.setdefault("", []).append(str(exc))  # no usable ID to answer or name
+            continue
         requests[rid] = raw
+    for rid, reason in bad.items():
+        requests.pop(rid, None)  # one bad variant poisons the ID: execute none of them
+        quarantine[rid] = reason
     return requests
 
 
@@ -158,6 +177,8 @@ class SheetsTransport:
         self.idle_fast = idle_fast
         self._idle_signature = None
         self._last_full = None
+        self.quarantined = None
+        self._quarantine_seen = set()
         self._idle_stats = None
         self._read_calls = 0
         self._read_bytes = 0
@@ -189,15 +210,21 @@ class SheetsTransport:
         self._idle_signature = None
         self._idle_stats = None
 
-    def snapshot(self):
-        # Always a complete validated read for callers (preparation, migration).
+    def snapshot(self, isolate=False):
+        # Strict complete validated read for callers (preparation, migration).
+        # ``isolate`` (serving only) quarantines a bad request ID instead of
+        # stopping the whole mailbox; see requests_from.
         self._forget_idle()
         request_rows, response_rows_raw = self._read_ranges("Requests!A1:D", "Responses!A1:G")
-        requests = requests_from(request_rows)
+        self.quarantined = {} if isolate else None
+        requests = requests_from(request_rows, self.quarantined)
         responses = responses_from(response_rows_raw)
-        for rid, raw in requests.items():
+        for rid, raw in list(requests.items()):
             if rid in responses and responses[rid][0] != digest(raw):
-                raise ValueError("completed request was modified")
+                if not isolate:
+                    raise ValueError("completed request was modified")
+                del requests[rid]  # already completed under the original text: never run it again
+                self.quarantined[rid] = "completed request was modified"
         count = len(response_rows_raw) - 1
         self._last_full = time.monotonic()
         if self.idle_fast and not (set(requests) - set(responses)):
@@ -241,6 +268,26 @@ class SheetsTransport:
         )
         response.raise_for_status()
 
+    def _answer_quarantined(self, responses):
+        """Report each quarantined ID once; answer a still-unanswered one with an ERROR row.
+
+        The ID is never executed. The error tells the model to resend under a new ID,
+        and the mailbox keeps serving every other request.
+        """
+        written = 0
+        for rid, reason in sorted(self.quarantined.items()):
+            if (rid, reason) not in self._quarantine_seen:
+                self._quarantine_seen.add((rid, reason))
+                if self.report:
+                    self.report(f"Sheets | kwarantanna | {rid or '(brak ID)'} | {reason}")
+            if rid and rid not in responses:
+                rows = response_rows(rid, canonical({"op": "quarantine", "args": {}}),
+                                     {"error": "request_id_conflict", "reason": reason}, compact=self.compact)
+                self.append("Responses", rows)
+                responses[rid] = (rows[0][6], {"error": "request_id_conflict"})
+                written += len(rows)
+        return written
+
     def poll(self, gateway, *, limit=1):
         if type(limit) is not int or not 1 <= limit <= 4:
             raise ValueError("invalid poll limit")
@@ -250,14 +297,16 @@ class SheetsTransport:
             self.last_stats = dict(self._idle_stats, read_mode="metadata",
                                    read_calls=self._read_calls, read_bytes=self._read_bytes)
             return 0
-        requests, responses, existing_rows = self.snapshot()
+        requests, responses, existing_rows = self.snapshot(isolate=True)
+        existing_rows += self._answer_quarantined(responses)
         read_ms = round((time.monotonic() - started) * 1000)
         size = COMPACT_CHUNK_SIZE if self.compact else CHUNK_SIZE
         count = 0
         pending = len(set(requests) - set(responses))
         self.last_stats = {"requests": len(requests), "pending": pending,
                            "response_rows": existing_rows, "max_rows": MAX_ROWS, "read_mode": "full",
-                           "read_calls": self._read_calls, "read_bytes": self._read_bytes}
+                           "read_calls": self._read_calls, "read_bytes": self._read_bytes,
+                           "quarantined": sorted(k for k in self.quarantined if k)}
         for rid, raw in requests.items():
             if rid in responses:
                 continue
