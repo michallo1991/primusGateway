@@ -315,6 +315,7 @@ class Registry:
     def __init__(self, *, policy=None, approve=None):
         from .policy import validate_policy
         self.tools = {}
+        self.replay_safe = set()  # tools whose handler is itself idempotent per request ID
         self.policy = validate_policy(policy)
         self.approve = approve
 
@@ -328,7 +329,7 @@ class Registry:
         return self.permission(name) != "deny"
 
     def add(self, name, handler, description, schema, *, enabled=False, read_only=False,
-            writes_local=False):
+            writes_local=False, replay_safe=False):
         if (not isinstance(name, str)
                 or not re.fullmatch(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+", name)
                 or name in self.tools):
@@ -350,7 +351,11 @@ class Registry:
             raise ValueError("schema properties must be an object")
         if not isinstance(schema.get("required", []), list):
             raise ValueError("schema required must be a list")
+        if type(replay_safe) is not bool:
+            raise ValueError("invalid replay_safe flag")
         public = dict(schema)
+        if replay_safe:
+            self.replay_safe.add(name)
         self.tools[name] = (
             handler,
             {"name": name, "description": description[:500], "arguments": public,
@@ -469,6 +474,15 @@ class Gateway:
             return response
         return {"result": self._paged(request_id, full, 1)}
 
+    def _replay_safe(self, raw):
+        try:
+            request = json.loads(raw)
+            args = request["args"]
+            return (request["op"] == "tools.call" and args["tool"] in self.registry.replay_safe
+                    and self.registry.permission(args["tool"]) != "deny")
+        except (ValueError, KeyError, TypeError):
+            return False
+
     def handle(self, request_id, raw):
         if not isinstance(request_id, str) or not ID.fullmatch(request_id) or not isinstance(raw, str):
             return {"error": "invalid_request"}
@@ -492,9 +506,16 @@ class Gateway:
                 self.db.commit()
                 if row[0] != digest:
                     return {"error": "request_id_conflict"}
-                return self._fit(request_id, json.loads(row[1])) if row[1] else {"error": "outcome_unknown"}
-            self.db.execute("INSERT INTO rpc VALUES (?,?,?,NULL)", (*key, digest))
-            self.db.commit()
+                if row[1]:
+                    return self._fit(request_id, json.loads(row[1]))
+                # Reserved but never completed (crash between the tool and the journal write).
+                # Only a tool that is itself idempotent per request ID may be run again; for it
+                # the retry replays its own durable receipt instead of repeating the effect.
+                if not self._replay_safe(raw):
+                    return {"error": "outcome_unknown"}
+            else:
+                self.db.execute("INSERT INTO rpc VALUES (?,?,?,NULL)", (*key, digest))
+                self.db.commit()
         except sqlite3.Error:
             self.db.rollback()
             return {"error": "journal_unavailable"}
