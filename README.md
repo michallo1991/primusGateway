@@ -253,8 +253,12 @@ Send `Authorization: Bearer TOKEN`. `Idempotency-Key` (1..64 characters from
 `A-Za-z0-9_-`) maps to the journal request ID: replaying a key returns the
 stored response, and the same key with a different body is rejected with
 409 instead of executing twice. Request bodies are capped at 16,000
-characters and responses at 32,000; oversized bodies are rejected before
-the journal. Errors return small machine-readable codes; paths, tracebacks
+characters; oversized request bodies are rejected before the journal.
+Responses larger than 32,000 bytes are paged (0.5.1+): the journal keeps the
+full result and the reply is `{paged:{request_id,part,parts,sha256,data}}`.
+Fetch parts 2..`parts` with the read-scope tool `gateway.response_page`
+(MCP: `gateway_response_page`, arguments `request_id` and `part`), concatenate
+every `data`, verify `sha256` and parse the JSON (`{result:...}`). Errors return small machine-readable codes; paths, tracebacks
 and tokens are never logged or returned. Tool policy `ask` is reported as
 `approval_required` (403) over REST; use allow/deny policies or local
 approval instead. REST requests use their own journal namespace
