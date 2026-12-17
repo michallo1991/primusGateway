@@ -65,7 +65,8 @@ class TransportPagingTest(unittest.TestCase):
         registry.add("demo.big", lambda a: {"t": "x" * 100000}, "big", {}, enabled=True, read_only=True)
         self.gateway = Gateway(registry, ":memory:", "t")
         self.addCleanup(self.gateway.close)
-        self.rest = RestGateway(self.gateway, {"r": {"scopes": frozenset(("read",)), "campaign_id": None}})
+        meta = {"scopes": frozenset(("read",)), "campaign_id": None}
+        self.rest = RestGateway(self.gateway, {"r": meta, "other": meta})
         self.headers = {"Authorization": "Bearer r"}
 
     def test_rest_and_mcp_serve_pages_with_a_read_only_token(self):
@@ -86,6 +87,42 @@ class TransportPagingTest(unittest.TestCase):
         message = {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
         _, listing = self.rest.handle_request("POST", "/mcp", self.headers, json.dumps(message).encode())
         self.assertIn("gateway_response_page", [t["name"] for t in listing["result"]["tools"]])
+
+    def test_receipt_requires_original_credential(self):
+        from primus_gateway.rest import ApiError, RestGateway
+
+        original = dict(self.headers, **{"Idempotency-Key": "owned"})
+        request = b'{"tool":"demo.big","arguments":{}}'
+        first = self.rest.handle_request("POST", "/api/v1/call", original, request)
+        self.assertEqual(first, self.rest.handle_request("POST", "/api/v1/call", original, request))
+
+        other = dict(original, Authorization="Bearer other")
+        with self.assertRaises(ApiError) as conflict:
+            self.rest.handle_request("POST", "/api/v1/call", other, request)
+        self.assertEqual(conflict.exception.code, "request_id_conflict")
+
+        page = b'{"tool":"gateway.response_page","arguments":{"request_id":"owned","part":2}}'
+        reassigned = RestGateway(self.gateway, {"r": {"scopes": {"read"}, "campaign_id": "new"}})
+        for adapter, headers in ((self.rest, other), (reassigned, original)):
+            with self.subTest(headers=headers):
+                with self.assertRaises(ApiError) as missing:
+                    adapter.handle_request("POST", "/api/v1/call", {"Authorization": headers["Authorization"]}, page)
+                self.assertEqual(missing.exception.code, "unknown_request")
+
+        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "gateway_response_page", "arguments": {"request_id": "owned", "part": 2}}}
+        _, reply = self.rest.handle_request("POST", "/mcp", {"Authorization": "Bearer other"}, encode(request))
+        self.assertTrue(reply["result"]["isError"])
+
+    def test_legacy_journal_receipt_has_no_http_owner(self):
+        from primus_gateway.rest import ApiError
+
+        self.gateway.handle("legacy", call("demo.big"))
+        request = b'{"tool":"gateway.response_page","arguments":{"request_id":"legacy","part":2}}'
+        with self.assertRaises(ApiError) as missing:
+            self.rest.handle_request("POST", "/api/v1/call", self.headers, request)
+        self.assertEqual(missing.exception.code, "unknown_request")
+        self.assertIn("result", self.gateway.handle("local-page", page_op("legacy", 2)))
 
 
 if __name__ == "__main__":

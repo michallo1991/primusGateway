@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 import time
+from dataclasses import dataclass
 
 from .transport import PollSchedule, serve_loop
 
@@ -98,7 +99,7 @@ def requests_from(values, quarantine=None):
             if isinstance(rid, str) and ID.fullmatch(rid):
                 bad[rid] = str(exc)
             else:
-                quarantine.setdefault("", []).append(str(exc))  # no usable ID to answer or name
+                quarantine[""] = str(exc)  # all rows without a usable ID share one diagnostic
             continue
         requests[rid] = raw
     for rid, reason in bad.items():
@@ -168,13 +169,28 @@ def responses_from(values):
     return complete
 
 
+@dataclass
+class _PollSnapshot:
+    request_rows: list
+    response_metadata: list
+    completed: dict
+
+
+def _response_metadata(rows):
+    return [(row[0], *row[2:]) if any(cell != "" for cell in row) else () for row in rows]
+
+
 class SheetsTransport:
-    def __init__(self, session, spreadsheet, *, compact=False, report=None, idle_fast=False):
+    def __init__(self, session, spreadsheet, *, compact=False, report=None, idle_fast=False,
+                 incremental=None):
         self.session = session
         self.compact = compact
         self.report = report
         self.last_stats = None
         self.idle_fast = idle_fast
+        # Preserve the legacy idle-only mode when callers expressly select it.
+        self.incremental = not idle_fast if incremental is None else incremental
+        self._poll_cache = None
         self._idle_signature = None
         self._last_full = None
         self.quarantined = None
@@ -210,24 +226,30 @@ class SheetsTransport:
         self._idle_signature = None
         self._idle_stats = None
 
-    def snapshot(self, isolate=False):
-        # Strict complete validated read for callers (preparation, migration).
-        # ``isolate`` (serving only) quarantines a bad request ID instead of
-        # stopping the whole mailbox; see requests_from.
-        self._forget_idle()
-        request_rows, response_rows_raw = self._read_ranges("Requests!A1:D", "Responses!A1:G")
+    def _checked_requests(self, request_rows, completed, isolate):
         self.quarantined = {} if isolate else None
         requests = requests_from(request_rows, self.quarantined)
-        responses = responses_from(response_rows_raw)
         for rid, raw in list(requests.items()):
-            if rid in responses and responses[rid][0] != digest(raw):
+            if rid in completed and completed[rid] != digest(raw):
                 if not isolate:
                     raise ValueError("completed request was modified")
                 del requests[rid]  # already completed under the original text: never run it again
                 self.quarantined[rid] = "completed request was modified"
+        return requests
+
+    def snapshot(self, isolate=False):
+        # Preparation, migration and explicit readback always validate the full payload.
+        self._forget_idle()
+        self._poll_cache = None
+        request_rows, response_rows_raw = self._read_ranges("Requests!A1:D", "Responses!A1:G")
+        responses = responses_from(response_rows_raw)
+        completed = {rid: response[0] for rid, response in responses.items()}
+        requests = self._checked_requests(request_rows, completed, isolate)
         count = len(response_rows_raw) - 1
         self._last_full = time.monotonic()
-        if self.idle_fast and not (set(requests) - set(responses)):
+        if isolate and self.incremental:
+            self._poll_cache = _PollSnapshot(request_rows, _response_metadata(response_rows_raw), completed)
+        if self.idle_fast and not self.incremental and not (set(requests) - set(responses)):
             # Sheets trims empty trailing cells and rows in each returned range.
             ids = [row[:1] for row in response_rows_raw]
             meta = [row[2:] for row in response_rows_raw]
@@ -238,6 +260,30 @@ class SheetsTransport:
             self._idle_stats = {"requests": len(requests), "pending": 0,
                                 "response_rows": count, "max_rows": MAX_ROWS}
         return requests, responses, count
+
+    def _incremental_poll(self):
+        cache = self._poll_cache
+        if cache is None or time.monotonic() - self._last_full >= IDLE_AUDIT_SECONDS:
+            return None
+        try:
+            requests, ids, result_header, meta = self._read_ranges(
+                "Requests!A1:D", "Responses!A1:A", "Responses!B1", "Responses!C1:G")
+            if (requests[:len(cache.request_rows)] != cache.request_rows or
+                    result_header != [[RESPONSE_HEADER[1]]] or len(ids) != len(meta) or
+                    any(len(rid) > 1 for rid in ids) or
+                    any(type(cell) is bool for fields in meta for cell in fields) or
+                    [tuple(rid + fields) for rid, fields in zip(ids, meta)] != cache.response_metadata):
+                return None
+            checked = self._checked_requests(requests, cache.completed, True)
+            if self.quarantined:
+                return None
+        except ValueError:
+            return None  # The full parser owns structural errors and quarantine decisions.
+        except Exception:
+            self._poll_cache = None
+            raise
+        cache.request_rows = requests
+        return checked, cache.completed, len(meta) - 1
 
     def _unchanged_idle(self):
         if (not self.idle_fast or self._idle_signature is None or self._last_full is None
@@ -261,12 +307,23 @@ class SheetsTransport:
             raise ValueError("unsupported mailbox sheet")
         width = "D" if sheet == "Requests" else "G"
         self._forget_idle()
+        self._poll_cache = None  # A failed or ambiguous append always forces a new full read.
         response = self.session.post(
             self.url + "/values/" + sheet + "!A1:" + width + ":append",
             params={"valueInputOption": "RAW", "insertDataOption": "INSERT_ROWS"},
             json={"majorDimension": "ROWS", "values": rows}, timeout=30,
         )
         response.raise_for_status()
+
+    def _append_response(self, rows):
+        cached = self._poll_cache
+        self.append("Responses", rows)
+        # The worker is the sole response writer. These are expected rows, not
+        # evidence of present contents: the next poll checks their metadata.
+        if cached is not None:
+            cached.response_metadata.extend(_response_metadata(rows))
+            cached.completed.update((row[0], row[6]) for row in rows)
+            self._poll_cache = cached
 
     def _answer_quarantined(self, responses):
         """Report each quarantined ID once; answer a still-unanswered one with an ERROR row.
@@ -283,8 +340,8 @@ class SheetsTransport:
             if rid and rid not in responses:
                 rows = response_rows(rid, canonical({"op": "quarantine", "args": {}}),
                                      {"error": "request_id_conflict", "reason": reason}, compact=self.compact)
-                self.append("Responses", rows)
-                responses[rid] = (rows[0][6], {"error": "request_id_conflict"})
+                self._append_response(rows)
+                responses[rid] = rows[0][6]
                 written += len(rows)
         return written
 
@@ -297,14 +354,20 @@ class SheetsTransport:
             self.last_stats = dict(self._idle_stats, read_mode="metadata",
                                    read_calls=self._read_calls, read_bytes=self._read_bytes)
             return 0
-        requests, responses, existing_rows = self.snapshot(isolate=True)
+        incremental = self._incremental_poll() if self.incremental else None
+        if incremental is None:
+            requests, decoded, existing_rows = self.snapshot(isolate=True)
+            responses = {rid: response[0] for rid, response in decoded.items()}
+        else:
+            requests, responses, existing_rows = incremental
         existing_rows += self._answer_quarantined(responses)
         read_ms = round((time.monotonic() - started) * 1000)
         size = COMPACT_CHUNK_SIZE if self.compact else CHUNK_SIZE
         count = 0
         pending = len(set(requests) - set(responses))
         self.last_stats = {"requests": len(requests), "pending": pending,
-                           "response_rows": existing_rows, "max_rows": MAX_ROWS, "read_mode": "full",
+                           "response_rows": existing_rows, "max_rows": MAX_ROWS,
+                           "read_mode": "incremental" if incremental is not None else "full",
                            "read_calls": self._read_calls, "read_bytes": self._read_bytes,
                            "quarantined": sorted(k for k in self.quarantined if k)}
         for rid, raw in requests.items():
@@ -319,7 +382,7 @@ class SheetsTransport:
             # On an ambiguous append, the next poll re-reads both tabs.
             # The durable handler must replay the same result for the same ID.
             write_started = time.monotonic()
-            self.append("Responses", rows)
+            self._append_response(rows)
             write_ms = round((time.monotonic() - write_started) * 1000)
             if self.report:
                 self.report(f"Sheets | {rid} | {rows[0][2]} | parts={len(rows)} | "

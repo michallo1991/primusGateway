@@ -8,8 +8,8 @@ for the Google Docs/Sheets and stdin transports.
 Security model:
 - Bearer tokens with ``read``/``write`` scopes; read-only tools need ``read``,
   mutating tools need ``write``. Tokens are supplied by the local operator.
-- ``Idempotency-Key`` maps to the journal request ID; replays with a different
-  body are reported as conflicts, never executed twice.
+- ``Idempotency-Key`` maps to the journal request ID; replays with different
+  credentials or a different body are reported as conflicts.
 - Request bodies are capped at the journal's ``MAX_REQUEST`` and responses at
   ``MAX_RESPONSE``; oversized bodies are rejected before the journal.
 - Errors carry small machine-readable codes; paths, tracebacks and tokens are
@@ -20,6 +20,7 @@ Security model:
 - Each connection has a read timeout, so a stalled client cannot hold the
   single-threaded server.
 """
+import hashlib
 import hmac
 import json
 import re
@@ -51,6 +52,7 @@ ERROR_STATUS = {
     "request_id_conflict": 409,
     "outcome_unknown": 409,
     "journal_unavailable": 503,
+    "retryable_storage_unavailable": 503,
     "response_too_large": 500,
     "unknown_request": 404,
     "tool_failed": 500,
@@ -130,7 +132,9 @@ class RestGateway:
                 matched = token  # Compare every token; do not exit early.
         if matched is None:
             raise ApiError(401, "unauthorized", "invalid token")
-        return self.tokens[matched]
+        meta = self.tokens[matched]
+        identity = encode([matched, sorted(meta["scopes"]), meta.get("campaign_id")])
+        return dict(meta, journal_owner=hashlib.sha256(identity.encode("utf-8")).hexdigest())
 
     @staticmethod
     def _authorize(meta, scope):
@@ -215,7 +219,7 @@ class RestGateway:
             else:
                 raw = encode({"op": "tools.call",
                               "args": {"tool": name, "arguments": request["arguments"]}})
-            return self._delegate(request_id, raw)
+            return self._delegate(meta, request_id, raw)
         if not isinstance(request, dict) or set(request) != {"calls"}:
             raise ApiError(400, "invalid_request", "body must be exactly {calls}")
         calls = request["calls"]
@@ -229,7 +233,7 @@ class RestGateway:
                 raise ApiError(400, "invalid_request", "invalid tool name")
             self._authorize(meta, self._scope_for(name))
         raw = encode({"op": "tools.batch", "args": {"calls": calls}})
-        return self._delegate(request_id, raw)
+        return self._delegate(meta, request_id, raw)
 
     def _mcp(self, method, headers, body):
         """Minimal MCP server (streamable HTTP, JSON responses, tools only)."""
@@ -252,8 +256,8 @@ class RestGateway:
         except ValueError:
             raise ApiError(400, "invalid_request", "invalid " + key) from None
 
-    def _delegate(self, request_id, raw):
-        response = self.gateway.handle(request_id, raw)
+    def _delegate(self, meta, request_id, raw):
+        response = self.gateway.handle(request_id, raw, owner=meta["journal_owner"])
         if "result" in response:
             return 200, response["result"]
         code = response.get("error", "tool_failed")

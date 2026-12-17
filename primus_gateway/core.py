@@ -436,10 +436,15 @@ class Gateway:
         self.db = sqlite3.connect(database, timeout=15)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
-        self.db.execute("""CREATE TABLE IF NOT EXISTS rpc (
-            channel TEXT NOT NULL, id TEXT NOT NULL, digest TEXT NOT NULL,
-            response TEXT, PRIMARY KEY(channel,id))""")
-        self.db.commit()
+        self.db.execute("PRAGMA foreign_keys=ON")
+        with self.db:
+            self.db.execute("""CREATE TABLE IF NOT EXISTS rpc (
+                channel TEXT NOT NULL, id TEXT NOT NULL, digest TEXT NOT NULL,
+                response TEXT, PRIMARY KEY(channel,id))""")
+            self.db.execute("""CREATE TABLE IF NOT EXISTS rpc_owner (
+                channel TEXT NOT NULL, id TEXT NOT NULL, owner TEXT NOT NULL,
+                PRIMARY KEY(channel,id),
+                FOREIGN KEY(channel,id) REFERENCES rpc(channel,id) ON DELETE CASCADE)""")
 
     def close(self):
         self.db.close()
@@ -453,12 +458,15 @@ class Gateway:
                           "sha256": hashlib.sha256(full.encode("ascii")).hexdigest(),
                           "data": full[(part - 1) * PAGE_CHARS:part * PAGE_CHARS]}}
 
-    def _page_op(self, args):
+    def _page_op(self, args, owner):
         if (set(args) != {"request_id", "part"} or not isinstance(args["request_id"], str)
                 or type(args["part"]) is not int):
             raise ToolError("invalid_arguments")
-        row = self.db.execute("SELECT response FROM rpc WHERE channel=? AND id=?",
-                              (self.channel, args["request_id"])).fetchone()
+        row = self.db.execute(
+            "SELECT rpc.response FROM rpc LEFT JOIN rpc_owner USING (channel,id) "
+            "WHERE rpc.channel=? AND rpc.id=? AND rpc_owner.owner IS ?",
+            (self.channel, args["request_id"], owner),
+        ).fetchone()
         if not row or not row[0]:
             raise ToolError("unknown_request")
         return self._paged(args["request_id"], row[0], args["part"])
@@ -483,7 +491,7 @@ class Gateway:
         except (ValueError, KeyError, TypeError):
             return False
 
-    def handle(self, request_id, raw):
+    def handle(self, request_id, raw, *, owner=None):
         if not isinstance(request_id, str) or not ID.fullmatch(request_id) or not isinstance(raw, str):
             return {"error": "invalid_request"}
         try:
@@ -495,16 +503,17 @@ class Gateway:
         digest = hashlib.sha256(raw_bytes).hexdigest()
         key = (self.channel, request_id)
 
-        # Serialize reservation across processes. A crash after reservation is
-        # deliberately reported as outcome_unknown rather than executing twice.
+        # Serialize reservations across processes. Keep IDs reserved across credential
+        # changes while allowing only the original credential to read a receipt.
         try:
             self.db.execute("BEGIN IMMEDIATE")
             row = self.db.execute(
-                "SELECT digest,response FROM rpc WHERE channel=? AND id=?", key
+                "SELECT rpc.digest,rpc.response,rpc_owner.owner "
+                "FROM rpc LEFT JOIN rpc_owner USING (channel,id) WHERE rpc.channel=? AND rpc.id=?", key
             ).fetchone()
             if row:
                 self.db.commit()
-                if row[0] != digest:
+                if row[2] != owner or row[0] != digest:
                     return {"error": "request_id_conflict"}
                 if row[1]:
                     return self._fit(request_id, json.loads(row[1]))
@@ -515,6 +524,8 @@ class Gateway:
                     return {"error": "outcome_unknown"}
             else:
                 self.db.execute("INSERT INTO rpc VALUES (?,?,?,NULL)", (*key, digest))
+                if owner is not None:
+                    self.db.execute("INSERT INTO rpc_owner VALUES (?,?,?)", (*key, owner))
                 self.db.commit()
         except sqlite3.Error:
             self.db.rollback()
@@ -530,11 +541,19 @@ class Gateway:
             op, args = request.get("op"), request.get("args", {})
             if not isinstance(op, str) or not isinstance(args, dict):
                 raise ValueError()
-            result = self._page_op(args) if op == "response.page" else self.registry.call(op, args)
+            result = self._page_op(args, owner) if op == "response.page" else self.registry.call(op, args)
             response = {"result": result}
             encode(response)  # reject non-serializable results before they reach the journal
         except ToolError as exc:
+            if exc.code == "storage_unavailable" and self._replay_safe(raw):
+                return {"error": "retryable_storage_unavailable"}
             response = {"error": str(exc)}
+        except (OSError, sqlite3.OperationalError):
+            if self._replay_safe(raw):
+                # Keep the reservation but leave the receipt open. The next attempt
+                # can finish the tool's work using its own idempotency guarantees.
+                return {"error": "retryable_storage_unavailable"}
+            response = {"error": "tool_failed"}
         except (ValueError, RecursionError, TypeError):
             response = {"error": "invalid_request"}
         except Exception:

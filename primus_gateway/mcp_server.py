@@ -76,7 +76,7 @@ def handle(rest, meta, request_id, message):
             rest._authorize(meta, rest._scope_for(name))
             raw = (encode({"op": "response.page", "args": arguments}) if name == PAGE_TOOL else
                    encode({"op": "tools.call", "args": {"tool": name, "arguments": arguments}}))
-            _, result = rest._delegate(request_id, raw)
+            _, result = rest._delegate(meta, request_id, raw)
             text, error = encode(result), False
         except ApiError as exc:
             if exc.status in (401, 403):

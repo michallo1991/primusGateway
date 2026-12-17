@@ -39,6 +39,7 @@ class FakeSession:
         columns = {"Requests!A1:D": (self.requests, 0, 4),
                    "Responses!A1:G": (self.responses, 0, 7),
                    "Responses!A1:A": (self.responses, 0, 1),
+                   "Responses!B1": (self.responses[:1], 1, 2),
                    "Responses!C1:G": (self.responses, 2, 7)}
         values = []
         for name in ranges:
@@ -181,6 +182,17 @@ class SheetsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "completed request was modified"):
             self.transport.snapshot()
 
+    def test_unusable_ids_are_reported_once_and_valid_rows_still_run(self):
+        messages = []
+        transport = SheetsTransport(self.session, "abc", report=messages.append)
+        for rid in ("", "contains spaces", 42):
+            self.session.requests.append([rid, "system.ping", "{}", "PENDING"])
+        self.session.requests.append(["good", "tools.call", '{"tool":"demo.echo","arguments":{}}', "PENDING"])
+        self.assertEqual(transport.poll(self.gateway), 1)
+        self.assertEqual(set(responses_from(self.session.responses)), {"good"})
+        self.assertEqual(transport.poll(self.gateway), 0)
+        self.assertEqual(sum("(brak ID)" in message for message in messages), 1)
+
     def test_invalid_row_is_isolated_but_structural_damage_still_stops(self):
         self.session.requests.extend([
             ["bad1", "not an op!", "{}", "PENDING"],
@@ -254,6 +266,64 @@ class SheetsTest(unittest.TestCase):
         transport.poll(self.gateway)
         transport.poll(self.gateway)
         transport.snapshot()
+        self.assertEqual(self.session.reads[-1], ["Requests!A1:D", "Responses!A1:G"])
+
+    def test_incremental_idle_and_active_skip_historical_result_cells(self):
+        self.assertEqual(self.transport.poll(self.gateway), 0)
+        for rid in ("one", "two"):
+            self.session.requests.append([rid, "system.ping", "{}", "PENDING"])
+            self.assertEqual(self.transport.poll(self.gateway), 1)
+            self.assertEqual(self.transport.last_stats["read_mode"], "incremental")
+            self.assertEqual(self.transport.poll(self.gateway), 0)
+            self.assertEqual(self.transport.last_stats["read_mode"], "incremental")
+        self.assertEqual(self.session.reads[1:], [[
+            "Requests!A1:D", "Responses!A1:A", "Responses!B1", "Responses!C1:G"]] * 4)
+        self.assertEqual(set(responses_from(self.session.responses)), {"one", "two"})
+
+    def test_incremental_metadata_divergence_falls_back_before_dispatch(self):
+        self.session.requests.append(["one", "system.ping", "{}", "PENDING"])
+        self.transport.poll(self.gateway)
+        self.session.responses[1][5] = "0" * 64
+        self.session.requests.append(["two", "tools.call",
+            '{"tool":"demo.echo","arguments":{}}', "PENDING"])
+        with self.assertRaisesRegex(ValueError, "response integrity"):
+            self.transport.poll(self.gateway)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.session.reads[-2:], [
+            ["Requests!A1:D", "Responses!A1:A", "Responses!B1", "Responses!C1:G"],
+            ["Requests!A1:D", "Responses!A1:G"],
+        ])
+
+    def test_incremental_request_rewrite_and_unexpected_response_fall_back(self):
+        self.session.requests.append(["one", "system.ping", "{}", "PENDING"])
+        self.transport.poll(self.gateway)
+        self.session.requests[1][1] = "tools.list"
+        self.assertEqual(self.transport.poll(self.gateway), 0)
+        self.assertEqual(self.transport.last_stats["read_mode"], "full")
+        self.assertIn("one", self.transport.quarantined)
+        self.session.requests[1][1] = "system.ping"
+        self.transport.poll(self.gateway)
+        self.session.responses.extend(response_rows("one", canonical({"op": "system.ping", "args": {}}),
+                                                    responses_from(self.session.responses)["one"][1]))
+        self.assertEqual(self.transport.poll(self.gateway), 0)
+        self.assertEqual(self.transport.last_stats["read_mode"], "full")
+
+    def test_incremental_does_not_match_boolean_part_to_integer(self):
+        self.session.requests.append(["one", "system.ping", "{}", "PENDING"])
+        self.transport.poll(self.gateway)
+        self.session.responses[1][3] = True
+        with self.assertRaisesRegex(ValueError, "invalid response row"):
+            self.transport.poll(self.gateway)
+        self.assertEqual(self.session.reads[-1], ["Requests!A1:D", "Responses!A1:G"])
+
+    def test_incremental_periodic_audit_detects_result_only_edit(self):
+        self.session.requests.append(["one", "system.ping", "{}", "PENDING"])
+        with patch("primus_gateway.google_sheets.time.monotonic", return_value=100):
+            self.transport.poll(self.gateway)
+        self.session.responses[1][1] = "{}"
+        with patch("primus_gateway.google_sheets.time.monotonic", return_value=131):
+            with self.assertRaisesRegex(ValueError, "response integrity"):
+                self.transport.poll(self.gateway)
         self.assertEqual(self.session.reads[-1], ["Requests!A1:D", "Responses!A1:G"])
 
     def test_strict_headers_and_args(self):

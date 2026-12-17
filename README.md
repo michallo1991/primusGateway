@@ -210,7 +210,24 @@ requests and responses; checksums detect accidental corruption, not
 authenticity. Do not reuse the original ad hoc test sheet without matching
 headers and removing its test data; preferably create a fresh mailbox.
 
-### Experimental idle polling
+### Incremental polling and full audits
+
+The worker validates the whole mailbox at startup and on the first poll
+after each 30-second audit interval. Between audits it reads all request
+rows, the response header, and response IDs, part numbers and hashes. The
+worker uses the validated response index plus its acknowledged appends to
+skip reading historical Result cells during both active and idle polling.
+
+A changed request prefix, mismatched response metadata, quarantine, or an
+uncertain append triggers a full read before the next dispatch. This keeps
+duplicate request checks and response integrity validation in the existing
+full parser. Edits to historical Result cells alone are detected at the next
+full audit. Keep the mailbox append-only and run one response writer.
+Explicit `snapshot()` reads, including migration and verified readback,
+always validate the complete payload. Python callers can select full-only
+polling with `SheetsTransport(..., incremental=False)`.
+
+### Legacy experimental idle polling
 
 Use `--idle-fast-sheets` to skip downloading historical Result cells during
 unchanged, idle cycles. The first read and at least one full audit every
@@ -223,9 +240,8 @@ network result. The public snapshot() method always reads the full mailbox.
 This reduces bytes transferred while idle, not the number of API requests
 per idle poll. A changed mailbox can incur an extra read. Edits to Result
 alone are detected on the next full audit (or before any new dispatch),
-not necessarily the very next idle poll. Keep the spreadsheet private and
-append-only. Full polling remains the default; do not enable fast polling
-until tested against your Google API and workload.
+not necessarily the very next idle poll. This option selects the legacy
+idle-only algorithm instead of incremental polling.
 
 ### Adaptive polling and cooperative stop
 
@@ -271,7 +287,7 @@ stored response, and the same key with a different body is rejected with
 characters; oversized request bodies are rejected before the journal.
 Responses larger than 32,000 bytes are paged (0.5.1+): the journal keeps the
 full result and the reply is `{paged:{request_id,part,parts,sha256,data}}`.
-Fetch parts 2..`parts` with the read-scope tool `gateway.response_page`
+Fetch parts 2..`parts` with the original Bearer token and the read-scope tool `gateway.response_page`
 (MCP: `gateway_response_page`, arguments `request_id` and `part`), concatenate
 every `data`, verify `sha256` and parse the JSON (`{result:...}`). Errors return small machine-readable codes; paths, tracebacks
 and tokens are never logged or returned. Tool policy `ask` is reported as
@@ -279,6 +295,13 @@ and tokens are never logged or returned. Tool policy `ask` is reported as
 approval instead. REST requests use their own journal namespace
 (`rest:` scope fingerprint), so request IDs cannot collide with stdin,
 Docs or Sheets traffic. The journal stays authoritative across restarts.
+Each HTTP receipt belongs to the token and its configured scopes and campaign.
+An existing key cannot be reused under different credentials. Older HTTP receipts
+without an owner cannot be retrieved over REST or MCP after upgrading.
+
+When a tool marked `replay_safe` encounters a storage failure, the gateway returns
+`retryable_storage_unavailable` (503 over REST). Retry with the same idempotency key
+and identical request, including any tool-level request ID.
 
 ## Desktop panel (experimental)
 
