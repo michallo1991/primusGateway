@@ -11,6 +11,8 @@ ANSWER = re.compile(r"RESPONSE-([A-Za-z0-9_-]{1,64}):")
 ERROR_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 MAX_REQUEST = 16000
 MAX_RESPONSE = 32000
+PAGE_CHARS = 12000  # encode() is ASCII; worst-case JSON escaping stays well under MAX_RESPONSE
+PAGE_TOOL = "gateway.response_page"  # public name of op "response.page" in REST/MCP
 
 
 def encode(value):
@@ -437,6 +439,36 @@ class Gateway:
     def close(self):
         self.db.close()
 
+    @staticmethod
+    def _paged(request_id, full, part):
+        parts = max(1, -(-len(full) // PAGE_CHARS))
+        if not 1 <= part <= parts:
+            raise ToolError("invalid_arguments")
+        return {"paged": {"request_id": request_id, "part": part, "parts": parts, "bytes": len(full),
+                          "sha256": hashlib.sha256(full.encode("ascii")).hexdigest(),
+                          "data": full[(part - 1) * PAGE_CHARS:part * PAGE_CHARS]}}
+
+    def _page_op(self, args):
+        if (set(args) != {"request_id", "part"} or not isinstance(args["request_id"], str)
+                or type(args["part"]) is not int):
+            raise ToolError("invalid_arguments")
+        row = self.db.execute("SELECT response FROM rpc WHERE channel=? AND id=?",
+                              (self.channel, args["request_id"])).fetchone()
+        if not row or not row[0]:
+            raise ToolError("unknown_request")
+        return self._paged(args["request_id"], row[0], args["part"])
+
+    def _fit(self, request_id, response):
+        """The response itself, or its first page when it exceeds MAX_RESPONSE.
+
+        The journal keeps the complete result, so a large answer is never lost and a
+        retry with the same ID returns the same pages.
+        """
+        full = encode(response)
+        if len(full.encode("utf-8")) <= MAX_RESPONSE:
+            return response
+        return {"result": self._paged(request_id, full, 1)}
+
     def handle(self, request_id, raw):
         if not isinstance(request_id, str) or not ID.fullmatch(request_id) or not isinstance(raw, str):
             return {"error": "invalid_request"}
@@ -460,7 +492,7 @@ class Gateway:
                 self.db.commit()
                 if row[0] != digest:
                     return {"error": "request_id_conflict"}
-                return json.loads(row[1]) if row[1] else {"error": "outcome_unknown"}
+                return self._fit(request_id, json.loads(row[1])) if row[1] else {"error": "outcome_unknown"}
             self.db.execute("INSERT INTO rpc VALUES (?,?,?,NULL)", (*key, digest))
             self.db.commit()
         except sqlite3.Error:
@@ -477,9 +509,9 @@ class Gateway:
             op, args = request.get("op"), request.get("args", {})
             if not isinstance(op, str) or not isinstance(args, dict):
                 raise ValueError()
-            response = {"result": self.registry.call(op, args)}
-            if len(encode(response).encode("utf-8")) > MAX_RESPONSE:
-                response = {"error": "response_too_large"}
+            result = self._page_op(args) if op == "response.page" else self.registry.call(op, args)
+            response = {"result": result}
+            encode(response)  # reject non-serializable results before they reach the journal
         except ToolError as exc:
             response = {"error": str(exc)}
         except (ValueError, RecursionError, TypeError):
@@ -498,7 +530,7 @@ class Gateway:
             # The reservation remains; a retry must not repeat a possibly
             # completed side effect.
             return {"error": "outcome_unknown"}
-        return response
+        return self._fit(request_id, response)
 
     def responses(self, body, limit=8):
         """One response per unambiguous pending ID. Ignore prose and edited duplicates."""
