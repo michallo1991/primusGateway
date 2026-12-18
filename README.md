@@ -116,6 +116,35 @@ Primus campaign bridge) can opt in with `Registry.add(..., replay_safe=True)`
 (0.5.3+): the retry then runs it again and gets its stored receipt, so the
 client is never stuck. Do not set the flag on a tool without such a receipt.
 
+## Modular architecture and modules
+
+The core is transport-neutral and domain-independent. Transports (stdin,
+Google Docs, Google Sheets, REST/MCP) deliver the same journaled RPC
+envelope; domain features are modules on top of the existing `Registry.add`
+contract. See [ARCHITECTURE.md](ARCHITECTURE.md) for the layer boundaries and
+[MODULES.md](MODULES.md) for the module author guide and
+[`examples/hello_module.py`](examples/hello_module.py) for a minimal module.
+
+A module declares its operations, required permissions, dependencies and
+configuration schema using `primus_gateway.modules.Module`. The module manager
+validates configuration, checks operator grants, loads modules in dependency
+order, isolates and rolls back a failing module, and reports status through
+`system.capabilities` and local discovery:
+
+```powershell
+python -m primus_gateway --list-modules
+python -m primus_gateway --list-modules-json
+python -m primus_gateway --module hello --grant-permission example.greet
+python -m primus_gateway --repo C:\Projects\Example --allow README.md --disable-module git
+```
+
+Built-in modules `git`, `sillytavern` and `mcp` wrap the existing adapters and
+are activated by the existing flags below. Legacy activation flags implicitly
+grant the permissions declared by the module they activate; explicit
+`--module` entries require `--grant-permission` for declared permissions.
+Permissions are activation gates, not a sandbox. Existing CLI invocations
+without the new flags keep the same journal channel fingerprint.
+
 ## Plugin contract
 
 Create a local Python adapter with register(registry) and call
@@ -124,7 +153,10 @@ read_only=True). The gateway validates a bounded JSON Schema subset
 (object, required, properties, additionalProperties, primitive types,
 enum and basic bounds); plugin handlers must still validate domain rules.
 Raise ToolError with a non-sensitive error code. See git_plugin.py and [PLUGIN_SDK.md](PLUGIN_SDK.md) for a complete
-third-party plugin example and lifecycle contract.
+third-party plugin example and lifecycle contract. Legacy plugins loaded with
+`--plugin` are wrapped as modules declaring `plugin.execute` (granted by the
+legacy flag); new extensions should use the `primus_gateway.modules` entry
+point group described in [MODULES.md](MODULES.md).
 
 Third-party plugins can register a Python package entry point:
 
@@ -464,9 +496,11 @@ The previous single-server CLI flags continue to work. Additional
 servers use repeatable `--mcp-server` arguments, each a JSON object with
 `name`, `command`, and `args`. With no additional servers, the old journal
 fingerprint remains unchanged. Configurations with added servers include
-their definitions in the scope fingerprint. Startup is all-or-nothing:
-if a configured server fails to initialize, the gateway closes started
-clients and does not enter the polling loop. Each MCP request uses a
+their definitions in the scope fingerprint. The MCP adapter itself is
+all-or-nothing: if a configured server fails to initialize, the MCP module
+closes its started clients and registers none of its tools. Since MCP is a
+module, other independently configured modules can still start and report the
+failure through the module report (`--list-modules`). Each MCP request uses a
 deadline, including notifications, and the startup discovery shares a
 single per-server deadline. These timeouts do not sandbox trusted code
 or guarantee cleanup of descendants independently spawned by that code.

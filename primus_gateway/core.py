@@ -13,6 +13,8 @@ MAX_REQUEST = 16000
 MAX_RESPONSE = 32000
 PAGE_CHARS = 12000  # encode() is ASCII; worst-case JSON escaping stays well under MAX_RESPONSE
 PAGE_TOOL = "gateway.response_page"  # public name of op "response.page" in REST/MCP
+PROTOCOL_OPERATIONS = ("system.ping", "system.capabilities", "tools.list",
+                       "tools.describe", "tools.call", "tools.batch")
 
 
 def encode(value):
@@ -318,6 +320,7 @@ class Registry:
         self.replay_safe = set()  # tools whose handler is itself idempotent per request ID
         self.policy = validate_policy(policy)
         self.approve = approve
+        self.module_manager = None  # optional ModuleManager attached by the composition root
 
     def permission(self, name):
         entry = self.tools.get(name)
@@ -368,12 +371,14 @@ class Registry:
             from . import PROTOCOL
             return {"pong": True, "protocol": PROTOCOL}
         if op == "system.capabilities" and not args:
-            return {
+            capabilities = {
                 "protocol": 1,
-                "operations": ["system.ping", "system.capabilities", "tools.list",
-                               "tools.describe", "tools.call", "tools.batch"],
+                "operations": list(PROTOCOL_OPERATIONS),
                 "tool_count": sum(1 for name in self.tools if self.visible(name)),
             }
+            if self.module_manager is not None:
+                capabilities["modules"] = self.module_manager.report()
+            return capabilities
         if op == "tools.list" and set(args) <= {"offset", "limit"}:
             offset = args.get("offset", 0)
             limit = args.get("limit", 50)

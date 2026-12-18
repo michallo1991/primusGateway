@@ -6,10 +6,13 @@ from pathlib import Path
 import stat
 import sys
 
+from .builtin_modules import (BUILTIN_MODULE_NAMES, GitModule, LegacyPluginModule,
+                              MCPModule, SillyTavernModule, mcp_permissions)
 from .core import Gateway, Registry, encode
-from .git_plugin import GitPlugin
-from .mcp_config import MCPPool, combined_servers, parse_server
-from .plugins import discover_plugins, load_plugins
+from .mcp_config import combined_servers, parse_server
+from .modules import (ModuleManager, discover_modules, instantiate_module,
+                      normalize_permissions, parse_module_configs)
+from .plugins import discover_plugins
 from .google_docs import document_id, docs_url, serve
 from .google_sheets import SheetsTransport, spreadsheet_id, create_mailbox
 from .google_auth import get_credentials
@@ -80,9 +83,21 @@ def main():
                         help="Let write-scoped tokens create and append SillyTavern-format chats under <st-library>/chats")
     parser.add_argument("--tool-policy", help="Exact-name JSON object: allow, ask or deny; unlisted tools denied")
     parser.add_argument("--local-approval", action="store_true", help="Open a local approval window for ask tools")
+    parser.add_argument("--module", action="append", default=[],
+                        help="Enable an installed primus_gateway.modules entry point; repeatable")
+    parser.add_argument("--module-config", action="append", default=[], metavar="NAME=JSON",
+                        help="JSON object configuration for --module NAME; repeatable")
+    parser.add_argument("--grant-permission", action="append", default=[], metavar="PERM",
+                        help="Grant a module permission name; repeatable")
+    parser.add_argument("--disable-module", action="append", default=[], metavar="NAME",
+                        help="Disable a built-in, plugin or module by name; repeatable")
     discovery = parser.add_mutually_exclusive_group()
     discovery.add_argument("--list-tools", action="store_true", help="Inspect locally configured tool names and permissions, without Google access")
     discovery.add_argument("--list-tools-json", action="store_true", help="Machine-readable local tool inventory; no Google access or journal")
+    discovery.add_argument("--list-modules", action="store_true",
+                           help="Inspect configured modules and their status, without Google access")
+    discovery.add_argument("--list-modules-json", action="store_true",
+                           help="Machine-readable module status report; no Google access or journal")
     parser.add_argument("--list-plugins", action="store_true",
                         help="List installed plugin entry points and exit")
     args = parser.parse_args()
@@ -100,8 +115,24 @@ def main():
         parser.error('invalid --tool-policy JSON')
     if args.local_approval and policy is None:
         parser.error('--local-approval requires --tool-policy')
+    try:
+        module_configs = parse_module_configs(args.module_config)
+    except (ValueError, RecursionError):
+        parser.error("--module-config must be NAME=JSON with a JSON object")
+    if len(args.module) != len(set(args.module)):
+        parser.error("duplicate --module selection")
+    if set(module_configs) - set(args.module):
+        parser.error("--module-config requires the matching --module")
+    if len(args.plugin) != len(set(args.plugin)):
+        parser.error("could not load the explicitly selected plugin")
+    try:
+        granted_permissions = set(normalize_permissions(args.grant_permission))
+    except ValueError:
+        parser.error("invalid --grant-permission")
+    local_discovery = (args.list_tools or args.list_tools_json
+                       or args.list_modules or args.list_modules_json)
     google_transport = bool(args.document or args.sheets or args.create_sheets)
-    if (args.list_tools or args.list_tools_json) and google_transport:
+    if local_discovery and google_transport:
         parser.error("local discovery does not accept a Google transport")
     if google_transport and (bool(args.key) == bool(args.oauth_client)):
         parser.error("Google transport requires exactly one of --key or --oauth-client")
@@ -143,7 +174,7 @@ def main():
 
     repo_root = args.repo.resolve(strict=True) if args.repo else None
     database = args.database.expanduser().resolve()
-    if repo_root and database.is_relative_to(repo_root) and not (args.list_tools or args.list_tools_json):
+    if repo_root and database.is_relative_to(repo_root) and not local_discovery:
         parser.error("keep the journal outside the exposed repository")
 
     key = None
@@ -186,28 +217,82 @@ def main():
     stop = args.stop_file.exists if args.stop_file else None
     approve = (lambda tool, arguments: confirm_locally(tool, arguments, stop=stop)) if args.local_approval else None
     registry = Registry(policy=policy, approve=approve)
+    available_modules = discover_modules()
+    disabled = set(args.disable_module)
+    known_module_names = set(BUILTIN_MODULE_NAMES) | set(args.plugin) | set(available_modules)
+    for name in disabled:
+        if name not in known_module_names:
+            parser.error("unknown module to disable: " + str(name)[:64])
+    # Legacy activation flags keep their old opt-in meaning and implicitly
+    # grant the permissions declared by the module they activate. New
+    # --module entries require explicit --grant-permission for any declared
+    # permission (a module without permissions needs no grant).
     if repo_root:
-        GitPlugin(repo_root, args.allow).register(registry)
+        granted_permissions.update(GitModule.permissions)
     if args.st_library:
-        from .st_headless import SillyTavernHeadless
-        try:
-            SillyTavernHeadless(args.st_library, chats=args.st_chats).register(registry)
-        except ValueError:
-            parser.error("SillyTavern library directory does not exist")
+        granted_permissions.update(SillyTavernModule.permissions if args.st_chats
+                                   else ("library.read",))
+    if servers:
+        granted_permissions.update(mcp_permissions(servers))
     if args.plugin:
+        granted_permissions.add("plugin.execute")
+    manager = ModuleManager(registry, permissions=granted_permissions)
+    manager.add(
+        GitModule(),
+        {"repo": str(repo_root), "allow": list(args.allow)} if repo_root else {},
+        enabled=bool(repo_root) and "git" not in disabled, source="builtin")
+    manager.add(
+        SillyTavernModule(),
+        {"library": str(args.st_library), "chats": bool(args.st_chats)} if args.st_library else {},
+        enabled=bool(args.st_library) and "sillytavern" not in disabled, source="builtin")
+    manager.add(
+        MCPModule(), {"servers": servers} if servers else {},
+        enabled=bool(servers) and "mcp" not in disabled, source="builtin")
+    if args.plugin:
+        available_plugins = discover_plugins()
+        for name in args.plugin:
+            entry = available_plugins.get(name)
+            if entry is None:
+                parser.error("could not load the explicitly selected plugin")
+            try:
+                manager.add(LegacyPluginModule(name, entry), config={},
+                            enabled=name not in disabled, source="plugin")
+            except ValueError:
+                parser.error("could not load the explicitly selected plugin")
+    for name in args.module:
+        entry = available_modules.get(name)
+        if entry is None:
+            parser.error("module is not installed: " + name)
         try:
-            load_plugins(registry, args.plugin)
+            module = instantiate_module(entry.load())
+            if module.name != name:
+                raise ValueError("module name must match its entry point name")
+            manager.add(module, module_configs.get(name, {}),
+                        enabled=name not in disabled, source="installed")
         except Exception:
-            parser.error("could not load the explicitly selected plugin")
-
-    pool = MCPPool(servers)
-    try:
-        pool.start(registry)
-    except Exception:
-        parser.error("could not initialize all configured MCP servers")
+            if name not in manager:
+                manager.add_unavailable(name, "module_load_failed",
+                                        enabled=name not in disabled, source="installed")
+            elif name not in disabled:
+                parser.error("duplicate module name: " + name)
+    manager.load()
+    for row in manager.report():
+        if row["status"] == "failed":
+            print("module " + row["name"] + " unavailable: " + row["error"],
+                  file=sys.stderr, flush=True)
 
     gateway = None
     try:
+        if args.list_modules_json:
+            print(encode(manager.report()), flush=True)
+            return
+        if args.list_modules:
+            for row in manager.report():
+                line = row["name"] + " = " + row["status"]
+                if row["error"]:
+                    line += " (" + row["error"] + ")"
+                print(line)
+            return
         if args.list_tools_json:
             from .tool_inventory import inventory
             print(encode(inventory(registry)), flush=True)
@@ -226,6 +311,16 @@ def main():
             scope_fields.append({'mcp_servers': extras})
         if policy is not None:
             scope_fields.append({'tool_policy': policy})
+        if (args.module or args.module_config or args.disable_module
+                or args.grant_permission):
+            # New module-control flags add a new scope component; existing
+            # invocations keep the exact historical journal fingerprint.
+            scope_fields.append({'module_control': {
+                'module': sorted(args.module),
+                'module_config': module_configs,
+                'disable_module': sorted(args.disable_module),
+                'grant_permission': sorted(args.grant_permission),
+            }})
         scope = encode(scope_fields)
         fingerprint = hashlib.sha256(scope.encode()).hexdigest()
         if google_transport:
@@ -319,7 +414,7 @@ def main():
     finally:
         if gateway:
             gateway.close()
-        pool.close()
+        manager.close()
 
 
 if __name__ == "__main__":
