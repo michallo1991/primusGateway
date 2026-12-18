@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "primus-gateway"
-version = "0.5.3"
+version = "0.5.4"
 description = "Local plugin-based tool gateway with pluggable transports"
 readme = "README.md"
 license = "MIT"
