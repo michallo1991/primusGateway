@@ -196,8 +196,10 @@ python -m primus_gateway --module hello --grant-permission example.greet --disab
 
 `--module-config NAME=JSON` is repeatable and accepts a JSON object (or
 `NAME=@PATH` for a local UTF-8 JSON file) for the matching `--module NAME`.
-The built-in `git` module also accepts `--module-config git=...` (see
-[GIT_MODULE.md](GIT_MODULE.md)). `--disable-module NAME` disables a configured
+The built-in `git` and `sillytavern_live` modules also accept
+`--module-config git=...` / `--module-config sillytavern_live=...` (see
+[GIT_MODULE.md](GIT_MODULE.md) and [SILLYTAVERN_LIVE.md](SILLYTAVERN_LIVE.md)).
+`--disable-module NAME` disables a configured
 built-in, plugin or `--module` entry and adds a new scope component to the
 local journal fingerprint. Existing invocations without the new flags keep
 the exact historical journal fingerprint.
@@ -207,7 +209,8 @@ the exact historical journal fingerprint.
 | Module | Activated by legacy flags | Config | Declared permissions | Operations |
 | --- | --- | --- | --- | --- |
 | `git` | `--repo PATH --allow PATTERN` (legacy) or `--module-config git=...` | legacy `{"repo": str, "allow": [str]}` or multi-repo `{"repositories": {alias: {"path": str, "allow": [str], "description": str?}}}` | `repository.read`, `process.exec` | legacy: `git.head`, `git.tree`, `git.read`, `git.search`, `git.log`, `git.diff`; multi adds `git.repos`, `git.status`, `git.files`, `git.show`, `git.branches`, `git.tags` and alias-based `git.head`, `git.read`, `git.search`, `git.log`, `git.diff` (see [GIT_MODULE.md](GIT_MODULE.md)) |
-| `sillytavern` | `--st-library DIR` (and `--st-chats`) | `{"library": str, "chats": bool}` | `library.read` (+ `library.write` with chats) | `st.*` |
+| `sillytavern` | `--st-library DIR` (and `--st-chats`) | `{"library": str, "chats": bool}` | `library.read` (+ `library.write` with chats) | `st.*` (Primus stateless content engine) |
+| `sillytavern_live` | `--module-config sillytavern_live=...` (experimental real ST control via headless Chromium/CDP; `backend: "simulator"` for deterministic tests/demos) | `{"backend": "cdp" or "simulator", "st_url": str, "cdp_url": str, "allow_generation": bool, "timeout": number, "generation_timeout": number}` | `sillytavern.control` (+ `sillytavern.generate` when `allow_generation` is true) | `st.live.*` (see [SILLYTAVERN_LIVE.md](SILLYTAVERN_LIVE.md)) |
 | `mcp` | `--mcp-command`, `--mcp-server`, ... | `{"servers": [...]}` | `process.exec` / `network.access` / `credential.read` depending on servers | `mcp_<label>.*` |
 
 All three are always present in the module report (as `disabled` when not

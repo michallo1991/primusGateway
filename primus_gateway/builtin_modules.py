@@ -9,8 +9,9 @@ from .git_repositories import GitRepositories
 from .mcp_config import MCPPool
 from .modules import Module, ModuleError
 from .st_headless import SillyTavernHeadless
+from .st_live import SillyTavernLiveModule
 
-BUILTIN_MODULE_NAMES = ("git", "sillytavern", "mcp")
+BUILTIN_MODULE_NAMES = ("git", "sillytavern", "sillytavern_live", "mcp")
 MCP_PERMISSIONS = ("process.exec", "network.access", "credential.read")
 
 

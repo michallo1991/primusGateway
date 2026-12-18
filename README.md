@@ -136,6 +136,20 @@ journal is never pruned automatically; Docs archiving is opt-in.
 
 Read-only `st.*` tools plus an MCP endpoint let any client play with SillyTavern cards and lorebooks without SillyTavern running. See [ST_HEADLESS.md](ST_HEADLESS.md).
 
+### Live SillyTavern control (experimental)
+
+Separate from the stateless `st.*` content engine, the optional
+`sillytavern_live` module (`st.live.*`) controls a **real SillyTavern frontend
+running in headless Chromium** through CDP, so a client can open existing
+sessions, read native ST history, prepare context for an external model without
+calling any model, or explicitly generate with the model configured in ST and
+approve/cancel turns — without opening the visible ST UI. Config is explicit
+(`--module-config sillytavern_live=...`); generation is disabled by default and
+may use a paid ST provider only after opt-in. Tests and demos can use the
+deterministic `backend: "simulator"` without ST, Chrome or paid calls. See
+[SILLYTAVERN_LIVE.md](SILLYTAVERN_LIVE.md) for analysis, configuration,
+operations, security and limitations.
+
 ### Crash between a tool and its journal entry
 
 The gateway reserves a request ID before running a tool and stores the result
@@ -168,9 +182,10 @@ python -m primus_gateway --module hello --grant-permission example.greet
 python -m primus_gateway --repo C:\Projects\Example --allow README.md --disable-module git
 ```
 
-Built-in modules `git`, `sillytavern` and `mcp` wrap the existing adapters and
-are activated by the existing flags below or, for Git multi-repository
-configuration, `--module-config git=JSON` / `--module-config git=@FILE`.
+Built-in modules `git`, `sillytavern`, `sillytavern_live` and `mcp` wrap the
+existing adapters and are activated by the existing flags below or, for Git
+multi-repository configuration / live SillyTavern, `--module-config
+git=JSON` / `--module-config git=@FILE` / `--module-config sillytavern_live=...`.
 Legacy activation flags and `--module-config git` implicitly grant the
 permissions declared by the module they activate; explicit `--module` entries
 require `--grant-permission` for declared permissions. `--module-config

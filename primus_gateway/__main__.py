@@ -7,7 +7,8 @@ import stat
 import sys
 
 from .builtin_modules import (BUILTIN_MODULE_NAMES, GitModule, LegacyPluginModule,
-                              MCPModule, SillyTavernModule, mcp_permissions)
+                              MCPModule, SillyTavernLiveModule, SillyTavernModule,
+                              mcp_permissions)
 from .core import Gateway, Registry, encode
 from .mcp_config import combined_servers, parse_server
 from .modules import (ModuleManager, discover_modules, instantiate_module,
@@ -121,8 +122,8 @@ def main():
         parser.error("--module-config must be NAME=JSON with a JSON object")
     if len(args.module) != len(set(args.module)):
         parser.error("duplicate --module selection")
-    if set(module_configs) - set(args.module) - {"git"}:
-        parser.error("--module-config requires the matching --module (or git for the built-in Git module)")
+    if set(module_configs) - set(args.module) - {"git", "sillytavern_live"}:
+        parser.error("--module-config requires the matching --module (or git/sillytavern_live for built-in modules)")
     if len(args.plugin) != len(set(args.plugin)):
         parser.error("could not load the explicitly selected plugin")
     try:
@@ -238,6 +239,11 @@ def main():
         granted_permissions.update(mcp_permissions(servers))
     if args.plugin:
         granted_permissions.add("plugin.execute")
+    live_config = module_configs.get("sillytavern_live")
+    if isinstance(live_config, dict):
+        granted_permissions.add("sillytavern.control")
+        if live_config.get("allow_generation") is True:
+            granted_permissions.add("sillytavern.generate")
     manager = ModuleManager(registry, permissions=granted_permissions)
     if repo_root:
         git_config = {"repo": str(repo_root), "allow": list(args.allow)}
@@ -254,6 +260,10 @@ def main():
     manager.add(
         MCPModule(), {"servers": servers} if servers else {},
         enabled=bool(servers) and "mcp" not in disabled, source="builtin")
+    manager.add(
+        SillyTavernLiveModule(), live_config if isinstance(live_config, dict) else {},
+        enabled="sillytavern_live" in module_configs and "sillytavern_live" not in disabled,
+        source="builtin")
     if args.plugin:
         available_plugins = discover_plugins()
         for name in args.plugin:
