@@ -194,8 +194,10 @@ python -m primus_gateway --module hello --grant-permission example.greet `
 python -m primus_gateway --module hello --grant-permission example.greet --disable-module hello
 ```
 
-`--module-config NAME=JSON` is repeatable and accepts a JSON object for the
-matching `--module NAME`. `--disable-module NAME` disables a configured
+`--module-config NAME=JSON` is repeatable and accepts a JSON object (or
+`NAME=@PATH` for a local UTF-8 JSON file) for the matching `--module NAME`.
+The built-in `git` module also accepts `--module-config git=...` (see
+[GIT_MODULE.md](GIT_MODULE.md)). `--disable-module NAME` disables a configured
 built-in, plugin or `--module` entry and adds a new scope component to the
 local journal fingerprint. Existing invocations without the new flags keep
 the exact historical journal fingerprint.
@@ -204,7 +206,7 @@ the exact historical journal fingerprint.
 
 | Module | Activated by legacy flags | Config | Declared permissions | Operations |
 | --- | --- | --- | --- | --- |
-| `git` | `--repo PATH --allow PATTERN` | `{"repo": str, "allow": [str]}` | `repository.read`, `process.exec` | `git.head`, `git.tree`, `git.read`, `git.search`, `git.log`, `git.diff` |
+| `git` | `--repo PATH --allow PATTERN` (legacy) or `--module-config git=...` | legacy `{"repo": str, "allow": [str]}` or multi-repo `{"repositories": {alias: {"path": str, "allow": [str], "description": str?}}}` | `repository.read`, `process.exec` | legacy: `git.head`, `git.tree`, `git.read`, `git.search`, `git.log`, `git.diff`; multi adds `git.repos`, `git.status`, `git.files`, `git.show`, `git.branches`, `git.tags` and alias-based `git.head`, `git.read`, `git.search`, `git.log`, `git.diff` (see [GIT_MODULE.md](GIT_MODULE.md)) |
 | `sillytavern` | `--st-library DIR` (and `--st-chats`) | `{"library": str, "chats": bool}` | `library.read` (+ `library.write` with chats) | `st.*` |
 | `mcp` | `--mcp-command`, `--mcp-server`, ... | `{"servers": [...]}` | `process.exec` / `network.access` / `credential.read` depending on servers | `mcp_<label>.*` |
 
@@ -237,7 +239,8 @@ channel fingerprint.
 
 ## Future modules (Git, SillyTavern, Local LLM, ...)
 
-Git and SillyTavern already ship as built-in modules. New domain features
+Git (including multi-repository aliases, see [GIT_MODULE.md](GIT_MODULE.md))
+and SillyTavern already ship as built-in modules. New domain features
 follow the same contract without touching `core.py` or transports:
 
 - **Local LLM**: declare permissions such as `process.exec` (local process)

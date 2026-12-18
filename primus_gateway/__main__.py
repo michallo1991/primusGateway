@@ -121,8 +121,8 @@ def main():
         parser.error("--module-config must be NAME=JSON with a JSON object")
     if len(args.module) != len(set(args.module)):
         parser.error("duplicate --module selection")
-    if set(module_configs) - set(args.module):
-        parser.error("--module-config requires the matching --module")
+    if set(module_configs) - set(args.module) - {"git"}:
+        parser.error("--module-config requires the matching --module (or git for the built-in Git module)")
     if len(args.plugin) != len(set(args.plugin)):
         parser.error("could not load the explicitly selected plugin")
     try:
@@ -173,6 +173,8 @@ def main():
         parser.error("invalid MCP server configuration or duplicate server label")
 
     repo_root = args.repo.resolve(strict=True) if args.repo else None
+    if repo_root and "git" in module_configs:
+        parser.error("use either --repo/--allow or --module-config git, not both")
     database = args.database.expanduser().resolve()
     if repo_root and database.is_relative_to(repo_root) and not local_discovery:
         parser.error("keep the journal outside the exposed repository")
@@ -227,7 +229,7 @@ def main():
     # grant the permissions declared by the module they activate. New
     # --module entries require explicit --grant-permission for any declared
     # permission (a module without permissions needs no grant).
-    if repo_root:
+    if repo_root or "git" in module_configs:
         granted_permissions.update(GitModule.permissions)
     if args.st_library:
         granted_permissions.update(SillyTavernModule.permissions if args.st_chats
@@ -237,10 +239,14 @@ def main():
     if args.plugin:
         granted_permissions.add("plugin.execute")
     manager = ModuleManager(registry, permissions=granted_permissions)
+    if repo_root:
+        git_config = {"repo": str(repo_root), "allow": list(args.allow)}
+    else:
+        git_config = module_configs.get("git", {})
     manager.add(
-        GitModule(),
-        {"repo": str(repo_root), "allow": list(args.allow)} if repo_root else {},
-        enabled=bool(repo_root) and "git" not in disabled, source="builtin")
+        GitModule(), git_config,
+        enabled=(bool(repo_root) or "git" in module_configs) and "git" not in disabled,
+        source="builtin")
     manager.add(
         SillyTavernModule(),
         {"library": str(args.st_library), "chats": bool(args.st_chats)} if args.st_library else {},

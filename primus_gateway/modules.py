@@ -122,6 +122,20 @@ def parse_module_configs(entries):
         name, text = raw.split("=", 1)
         if not NAME.fullmatch(name) or name in configs:
             raise ValueError("invalid or duplicate module config name")
+        if text.startswith("@"):
+            if len(text) < 2 or "\0" in text:
+                raise ValueError("invalid module config file")
+            try:
+                with open(text[1:], "rb") as handle:
+                    raw_bytes = handle.read(64001)
+            except OSError:
+                raise ValueError("module config file unreadable") from None
+            if len(raw_bytes) > 64000:
+                raise ValueError("module config too large")
+            try:
+                text = raw_bytes.decode("utf-8")
+            except UnicodeDecodeError:
+                raise ValueError("module config file must be UTF-8") from None
         if len(text) > 64000:
             raise ValueError("module config too large")
         value = json.loads(text, object_pairs_hook=unique)

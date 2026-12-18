@@ -1,7 +1,7 @@
 # Primus Gateway — universal 0.4
 
 Independent local tool gateway. Google Docs is one transport, Git is one
-optional plugin. No imports from World of Primus, no Gemini API key. The
+optional read-only module. No imports from World of Primus, no Gemini API key. The
 default stdin transport has no inbound network listener; the optional REST
 listener binds to loopback only. This is a standalone prototype, extracted
 without campaign data or history. The original campaign gateway remains
@@ -34,6 +34,36 @@ and Git write operations are not exposed. Search is bounded to 500 files / 20 MB
 request and returns at most 8 matches per page. Diffs are restricted to
 allowlisted paths, an ancestor of the current commit, 50 paths and 2 MB
 of source data per request.
+
+### Multiple Git repositories by alias
+
+The built-in read-only `git` module also supports multiple explicitly
+configured repositories selected by readable aliases, never by model-supplied
+paths. Configure it with a JSON object or a JSON file:
+
+```powershell
+python -m primus_gateway --module-config git=@C:\Private\git.json `
+  --list-tools-json
+```
+
+```json
+{
+  "repositories": {
+    "alpha": {"path": "C:\\Projects\\Alpha", "allow": ["README.md", "src/**"],
+              "description": "Main project"},
+    "notes": {"path": "C:\\Projects\\Notes", "allow": ["*.md"]}
+  }
+}
+```
+
+Multi-repository mode adds `git.repos`, `git.status`, `git.files`, `git.show`,
+`git.branches`, `git.tags` and alias-based `git.head`, `git.read`,
+`git.search`, `git.log`, `git.diff` with pagination, result limits, large-file
+page reads and per-repository allowlists. Everything remains read-only: no
+push, commit, file writes, remotes or credentials. Legacy `--repo/--allow`
+keeps the original six tools and journal fingerprint. See
+[GIT_MODULE.md](GIT_MODULE.md) for configuration, operations, limits,
+security and REST/MCP/Sheets examples.
 
 ## MCP stdio adapter (experimental)
 
@@ -139,11 +169,15 @@ python -m primus_gateway --repo C:\Projects\Example --allow README.md --disable-
 ```
 
 Built-in modules `git`, `sillytavern` and `mcp` wrap the existing adapters and
-are activated by the existing flags below. Legacy activation flags implicitly
-grant the permissions declared by the module they activate; explicit
-`--module` entries require `--grant-permission` for declared permissions.
-Permissions are activation gates, not a sandbox. Existing CLI invocations
-without the new flags keep the same journal channel fingerprint.
+are activated by the existing flags below or, for Git multi-repository
+configuration, `--module-config git=JSON` / `--module-config git=@FILE`.
+Legacy activation flags and `--module-config git` implicitly grant the
+permissions declared by the module they activate; explicit `--module` entries
+require `--grant-permission` for declared permissions. `--module-config
+NAME=JSON` also accepts `NAME=@PATH` for a local JSON file. Permissions are
+activation gates, not a sandbox. Existing CLI invocations without the new
+flags keep the same journal channel fingerprint. See [GIT_MODULE.md](GIT_MODULE.md)
+for the Git module.
 
 ## Plugin contract
 

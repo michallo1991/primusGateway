@@ -5,9 +5,7 @@ stay unchanged and remain directly usable by third-party launch scripts such
 as the World of Primus headless bridge.  These lightweight modules only add
 the common metadata, configuration schema and permission declarations.
 """
-from pathlib import Path
-
-from .git_plugin import GitPlugin
+from .git_repositories import GitRepositories
 from .mcp_config import MCPPool
 from .modules import Module, ModuleError
 from .st_headless import SillyTavernHeadless
@@ -16,42 +14,86 @@ BUILTIN_MODULE_NAMES = ("git", "sillytavern", "mcp")
 MCP_PERMISSIONS = ("process.exec", "network.access", "credential.read")
 
 
+GIT_REPOSITORY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "path": {"type": "string", "minLength": 1, "maxLength": 4096},
+        "allow": {
+            "type": "array",
+            "items": {"type": "string", "minLength": 1, "maxLength": 256},
+            "minItems": 1,
+            "maxItems": 100,
+        },
+        "description": {"type": "string", "maxLength": 200},
+    },
+    "required": ["path", "allow"],
+    "additionalProperties": False,
+}
+GIT_ALLOW_SCHEMA = {
+    "type": "array",
+    "items": {"type": "string", "minLength": 1, "maxLength": 256},
+    "minItems": 1,
+    "maxItems": 100,
+}
+
+
 class GitModule(Module):
     name = "git"
-    version = "1"
-    description = "Read-only Git tools for committed files under an explicit allowlist."
+    version = "2"
+    description = ("Read-only Git tools for explicitly configured repositories "
+                   "(legacy single repository or multi-repository aliases).")
     requires = ()
     permissions = ("repository.read", "process.exec")
     config_schema = {
         "type": "object",
         "properties": {
+            # Legacy single-repository shape kept for --repo/--allow compatibility.
             "repo": {"type": "string", "minLength": 1, "maxLength": 4096},
-            "allow": {
-                "type": "array",
-                "items": {"type": "string", "minLength": 1, "maxLength": 256},
-                "minItems": 1,
-                "maxItems": 100,
+            "allow": GIT_ALLOW_SCHEMA,
+            # Multi-repository alias shape.
+            "repositories": {
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 32,
+                "additionalProperties": GIT_REPOSITORY_SCHEMA,
             },
         },
-        "required": ["repo", "allow"],
         "additionalProperties": False,
     }
 
     def __init__(self):
         super().__init__()
-        self.plugin = None
+        self.repositories = None
+        self.legacy_single = False
 
     def configure(self, config):
         super().configure(config)
+        self.repositories = None
+        self.legacy_single = False
+        if "repositories" in config:
+            if "repo" in config or "allow" in config:
+                raise ValueError("invalid Git module configuration")
+            self.repositories = GitRepositories(config["repositories"])
+            return
+        if not {"repo", "allow"} <= set(config):
+            raise ValueError("invalid Git module configuration")
         try:
-            self.plugin = GitPlugin(Path(config["repo"]), list(config["allow"]))
-        except (OSError, ValueError):
+            self.repositories = GitRepositories({
+                "default": {"path": config["repo"], "allow": list(config["allow"])}
+            })
+        except (OSError, TypeError, ValueError):
             raise ValueError("invalid Git module configuration") from None
+        self.legacy_single = True
 
     def register(self, registry):
-        if self.plugin is None:
+        if self.repositories is None:
             raise ModuleError("not_configured")
-        self.plugin.register(registry)
+        if self.legacy_single:
+            # Preserve the exact legacy tool names/schemas for --repo/--allow.
+            self.repositories["default"].register(registry)
+            self.repositories.register(registry, include_content=False, include_head=False)
+        else:
+            self.repositories.register(registry, include_content=True, include_head=True)
 
 
 class SillyTavernModule(Module):
