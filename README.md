@@ -1,5 +1,7 @@
 # Primus Gateway
 
+> **Bring your local tools to any AI assistant.**
+
 **Version 0.6.0-alpha.1 (`0.6.0a1`, alpha)** — *a local-first, extensible tool
 gateway connecting AI assistants to local data and tools through multiple
 transports.* Google Docs and Google Sheets are optional transports; Git,
