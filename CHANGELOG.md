@@ -18,6 +18,10 @@ First release intended for PyPI (`pip install --pre primus-gateway`).
   `forbidden_host` (DNS-rebinding protection). TLS listeners on external
   interfaces are unchanged.
 
+### Fixed
+- Tests: the two REST security tests added in the Host/log hardening were placed
+  after `unittest.main()` and never ran; they now live in `LiveServerTest`.
+
 ### Added
 - Release workflow job `pypi` using PyPI Trusted Publishing, disabled until the
   repository variable `PYPI_PUBLISH` is `true`; setup steps in `docs/RELEASING.md`.
