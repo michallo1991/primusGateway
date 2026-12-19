@@ -42,7 +42,37 @@ tag (`v0.6.0-alpha.2`).
 8. Manually verify the GitHub Release assets, notes, and the private security
    advisory link.
 
+## Publishing to PyPI
+
+PyPI publication uses **Trusted Publishing** (OpenID Connect): no API token is
+stored in GitHub. The `pypi` job in `release.yml` builds on the same artifacts
+as the GitHub Release and stays disabled until the repository variable
+`PYPI_PUBLISH` is `true`.
+
+One-time setup (needs your PyPI account; nobody else can do it for you):
+
+1. Create an account at <https://pypi.org> with two-factor authentication.
+2. Open *Account settings -> Publishing -> Add a new pending publisher* and
+   enter: PyPI project name `primus-gateway`, owner `michallo1991`, repository
+   `primusGateway`, workflow file `release.yml`, environment `pypi`.
+3. In GitHub: *Settings -> Environments -> New environment* named `pypi`.
+   Recommended: add yourself as a required reviewer, so every publication
+   needs a click of approval.
+4. Optional dry run first: repeat step 2 on <https://test.pypi.org> and test the
+   flow there before the real index.
+5. Enable the job: *Settings -> Secrets and variables -> Actions -> Variables*,
+   add `PYPI_PUBLISH` = `true`.
+
+After that, pushing a `v*` tag runs tests, builds, publishes the GitHub
+prerelease and (after environment approval) uploads to PyPI. A version can be
+uploaded to PyPI only once and can never be replaced; yanking is the only
+remedy, so publish only from a tag whose GitHub Release you already verified.
+Versions such as `0.6.0a2` are pre-releases: `pip install primus-gateway`
+ignores them, and users install with `pip install --pre primus-gateway`.
+To publish a tag that already exists, run the workflow manually
+(*workflow_dispatch*) with that tag.
+
 ## Not part of the alpha release
 
-PyPI publication, container images, macOS CI, first-run setup wizard, plugin
-catalog and broader external user testing are planned for later milestones.
+Container images, macOS CI, a plugin catalog and broader external user
+testing are planned for later milestones.

@@ -6,6 +6,8 @@ semantic versioning intent while remaining an alpha.
 ## Unreleased
 
 ### Added
+- Release workflow job `pypi` using PyPI Trusted Publishing, disabled until the
+  repository variable `PYPI_PUBLISH` is `true`; setup steps in `docs/RELEASING.md`.
 - `primus-gateway-setup` first-run wizard (`python -m primus_gateway.setup_wizard`):
   interactive or flag-driven setup that validates the exposed repository and
   allow-list, creates a private token, writes launch scripts and client
