@@ -383,3 +383,15 @@ class ListenerSafetyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+    def test_foreign_host_header_is_refused_on_loopback(self):
+        # DNS rebinding: a page on evil.example resolving to 127.0.0.1 sends its own Host.
+        status, payload = self.request("GET", "/api/v1/health", {"Host": "evil.example"})
+        self.assertEqual((status, payload["error"]), (403, "forbidden_host"))
+        for host in ("127.0.0.1:8080", "localhost", "[::1]:9"):
+            self.assertEqual(self.request("GET", "/api/v1/health", {"Host": host})[0], 200)
+
+    def test_secret_url_token_is_not_written_to_the_access_log(self):
+        self.request("POST", "/mcp/t/live-token", {"Content-Type": "application/json"}, body="{}")
+        logged = json.dumps(self.server.access_log)
+        self.assertNotIn("live-token", logged)
+        self.assertIn("/mcp/t/<redacted>", logged)

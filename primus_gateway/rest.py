@@ -410,6 +410,7 @@ class RestRequestHandler(BaseHTTPRequestHandler):
                 if len(body) != size:
                     raise ApiError(400, "invalid_request", "truncated request body")
             headers = {key.title(): value for key, value in self.headers.items()}
+            self.server.check_host(headers.get("Host"))
             status, payload = self.server.rest.handle_request(method, self.path, headers, body)
         except ApiError as exc:
             status, payload = exc.status, {"error": exc.code, "message": exc.message}
@@ -420,7 +421,9 @@ class RestRequestHandler(BaseHTTPRequestHandler):
             status, payload = 500, {"error": "internal_error", "message": "unexpected server error"}
         self._respond(status, payload)
         duration = time.monotonic() - started
-        self.server.log_access(method, urlparse(self.path).path, status, duration)
+        # The secret-URL form carries the bearer token in the path: never log it.
+        logged = re.sub(r"^/mcp/t/[^/?#]*", "/mcp/t/<redacted>", urlparse(self.path).path)
+        self.server.log_access(method, logged, status, duration)
 
     def _respond(self, status, payload):
         if payload is None:
@@ -454,6 +457,18 @@ class RestServer(HTTPServer):
         self.rest = rest_gateway
         self.log = log if log is not None else (lambda line: print(line, flush=True))
         self.access_log = []
+
+    def check_host(self, host_header):
+        """Refuse foreign Host headers on a loopback listener (DNS rebinding)."""
+        if not is_loopback_host(self.server_address[0]):
+            return  # TLS listener on a real interface: Host is the public name.
+        host = (host_header or "").strip()
+        if host.startswith("["):
+            name = host[1:].split("]", 1)[0]
+        else:
+            name = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+        if not is_loopback_host(name):
+            raise ApiError(403, "forbidden_host", "unexpected Host header")
 
     def log_access(self, method, path, status, duration):
         entry = {"method": method, "path": path, "status": status,
