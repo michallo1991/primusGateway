@@ -11,9 +11,10 @@ from .google_sheets import spreadsheet_id
 from .storage import ensure_private_directory
 from .policy import validate_policy
 from .mcp_config import combined_servers
+from . import paths
 
 NAME = re.compile(r"[A-Za-z0-9_-]{1,48}")
-ROOT = Path.home() / ".universal-gateway" / "desktop"
+ROOT = paths.desktop()
 DEFAULT = dict(name="", transport="sheets", mailbox="", auth="oauth",
                credential="", repo="", allow=[], plugins=[], mcp_command="",
                mcp_args=[], mcp_name="local", compact=False, idle_fast=False, tool_policy=None, mcp_servers=[])

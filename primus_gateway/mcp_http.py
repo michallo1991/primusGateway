@@ -7,6 +7,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
+from . import RELEASE
 from .core import ToolError, encode, unique
 from .mcp import MCPTools, MAX_MESSAGE, PROTOCOL_VERSION
 
@@ -53,7 +54,7 @@ class MCPHttpClient(MCPTools):
             deadline = time.monotonic() + self.timeout
             result = self._request("initialize", {
                 "protocolVersion": PROTOCOL_VERSION, "capabilities": {},
-                "clientInfo": {"name": "Primus Gateway", "version": "0.1.0"},
+                "clientInfo": {"name": "Primus Gateway", "version": RELEASE},
             }, deadline=deadline)
             if not isinstance(result, dict) or result.get("protocolVersion") != PROTOCOL_VERSION:
                 raise ToolError("mcp_protocol_error")

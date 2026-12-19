@@ -1,0 +1,234 @@
+# Transports and adapters
+
+All transports share the same `Gateway` core and durable journal; they differ
+in how requests and responses travel and in their local configuration.
+
+## Stdin (default, no listener)
+
+```powershell
+python -m primus_gateway --repo C:\Projects\Example --allow README.md
+```
+
+Send one `REQUEST-<id>: {"op":...}` line per request on standard input. The
+gateway prints `RESPONSE-<id>: {...}`. `RESPONSE-...` lines in the input are
+ignored, so captured logs can be replayed safely.
+
+Quick example:
+
+```powershell
+'REQUEST-a1: {"op":"tools.list"}' | python -m primus_gateway --repo C:\Projects\Example --allow README.md
+'REQUEST-a2: {"op":"tools.call","args":{"tool":"git.head","arguments":{}}}' | python -m primus_gateway --repo C:\Projects\Example --allow README.md
+```
+
+Use a new ID for each new request; exact repeats return the stored response.
+`--allow` patterns use Python `fnmatch` semantics (asterisks can cross directory
+separators). Start with specific files, not wildcards.
+
+Built-in operations: `system.ping`, `system.capabilities`, `tools.list`,
+`tools.describe`, `tools.call`, and bounded `tools.batch` (up to eight calls).
+The Git plugin exposes `git.head`, `git.tree`, `git.read`, `git.search`,
+`git.log` and `git.diff`, all tied to the current committed `HEAD` where
+allowed by `--repo`/`--allow`.
+
+## Google Docs (experimental; requires `docs` extra)
+
+1. Enable the Google Docs API and create an OAuth client of type **Desktop
+   app** (or a dedicated service account).
+2. Install `pip install -e ".[docs]"`.
+3. Save the OAuth client JSON outside all repositories.
+4. Run:
+
+```powershell
+python -m primus_gateway --repo C:\Projects\Example --allow README.md `
+  --document DOCUMENT_ID --oauth-client C:\Private\oauth-client.json
+```
+
+The first OAuth run opens a browser and caches the refresh token in the private
+data directory (`~/.primus-gateway/token.json` by default, overridable with
+`--token-file`; legacy fallback applies). Service-account alternative:
+
+```powershell
+python -m primus_gateway --repo C:\Projects\Example --allow README.md `
+  --document DOCUMENT_ID --key C:\Private\service-account.json
+```
+
+Keep service-account keys outside repositories and owner-only (`chmod 600` on
+POSIX). Give the account editor access to a fresh private document. Use
+[GEM.md](../GEM.md) in a Gemini chat that can read and append Google Docs.
+
+**Mailbox behaviour:** every document editor can issue requests and every
+reader can see responses; Google retains document version history. A document
+editor can also forge responses. This is a trusted mailbox, not an
+authenticated model channel. Polling retries revision/network conflicts using a
+durable response journal. Mailboxes are limited to 500,000 characters. Use
+`--archive-docs` for opt-in archival of old complete request/response pairs
+when the document is idle and large; without it, rotate to a fresh document
+before the hard limit. The local journal contains private results; do not
+expose secrets and use a dedicated checkout with a narrow allowlist.
+
+## Google Sheets (experimental; requires `docs` extra)
+
+Create a fresh private mailbox spreadsheet with OAuth and the `drive.file`
+scope:
+
+```powershell
+python -m primus_gateway --create-sheets "Primus Gateway" `
+  --oauth-client C:\Private\oauth-client.json --repo C:\Projects\Example --allow README.md
+```
+
+The command prints a mailbox URL. Put that URL into Gemini with
+[GEM_SHEETS.md](../GEM_SHEETS.md). Restart with `--sheets ID_OR_LINK` instead
+of `--create-sheets`; never create a new mailbox merely to restart. OAuth can
+access sheets created/authorized for this application. For an existing private
+spreadsheet, a dedicated service account with editor access can use
+`--sheets ID --key PATH`.
+
+The two tabs need exact headers:
+
+| Tab | Columns |
+| --- | --- |
+| Requests | ID, Operation, Arguments, Status |
+| Responses | ID, Result, Status, Part, Parts, SHA256, RequestSHA256 |
+
+The gateway only appends response rows using RAW writes; request Status stays
+`PENDING`, and completeness is determined by response rows. Responses larger
+than 12,000 JSON characters are split and checksummed. The local RPC journal
+stays authoritative for retries. Damaged/incomplete responses stop processing;
+a bad request row is quarantined with an `ERROR` response (`0.5.2+`).
+
+Useful options:
+
+- `--readback` — mirror responses larger than 12,000 characters into a fresh
+  private Docs document, verify the full payload by reading it back, and cache
+  only the document link in SQLite. Creation is best-effort between polls.
+- `--compact-sheets` — use larger Unicode response cells (experimental).
+- `--idle-fast-sheets` — legacy idle-only polling that skips historical
+  result cells while idle (full audits still occur).
+- `--adaptive-poll` — bounded polling: 2 s after activity, 3 s after two idle
+  minutes, 6 s after ten; HTTP 429 backs off 15/30/60 s and honours numeric
+  `Retry-After`.
+- `--stop-file PATH` / `--reload-file PATH` — local cooperative stop/reload
+  (`reload` exits with code 75). An in-flight Google write is never killed.
+
+`0.5.4+` uses incremental polling by default: full validation at startup and on
+the first poll after each 30-second audit interval, metadata/ID/hash checks in
+between, and a full read after any uncertainty. `snapshot()` still validates
+the full payload. There is no automatic Sheets rotation; reserve row space or
+rotate to a fresh sheet for a new configuration/permission set.
+
+## REST (local HTTP API)
+
+```powershell
+python -m primus_gateway.tokens create --output C:\Private\rest-tokens.json --scopes read
+python -m primus_gateway --rest --tokens C:\Private\rest-tokens.json `
+  --repo C:\Projects\Example --allow README.md
+```
+
+The listener binds to `127.0.0.1:8080` by default. Change with `--host` and
+`--port`; a non-loopback bind requires TLS via `--tls-cert`/`--tls-key` or a
+reverse proxy that terminates HTTPS (keep the listener on loopback).
+The token file is a private JSON list of 1–64
+`{"token", "scopes", "campaign_id"}` entries; scopes are subsets of
+`read`/`write` (default `read`). Read-only tools need `read`; every other tool
+needs `write`.
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/v1/health` | none | Liveness probe |
+| GET | `/api/v1/openapi.json` | none | OpenAPI 3.0 document from the live registry |
+| GET | `/api/v1/tools` | read | Tool inventory (`offset`, `limit` up to 50) |
+| POST | `/api/v1/call` | read or write | One call: `{"tool", "arguments"}` |
+| POST | `/api/v1/batch` | read or write | Up to 8 calls in one journaled request |
+
+Send `Authorization: Bearer TOKEN`. `Idempotency-Key` (1–64 chars
+`A-Za-z0-9_-`) maps to journal request ID; replays return the stored response
+and the same key with a different body/credentials returns 409/conflict.
+Request bodies are capped at 16,000 characters; oversized bodies are rejected
+before the journal. Responses larger than 32,000 bytes are paged: the reply is
+`{"paged":{"request_id","part","parts","sha256","data"}}`; fetch parts 2..parts
+with the same token and read-scope tool `gateway.response_page` (MCP:
+`gateway_response_page`) and verify `sha256`. REST receipts belong to the token,
+scope and campaign; old unowned receipts cannot be retrieved after upgrade.
+
+`approval_required` is reported as HTTP 403 for `ask` tools; use allow/deny or
+local approval instead. REST has its own journal namespace (`rest:` plus the
+scope fingerprint), so IDs do not collide with stdin/Docs/Sheets. When a
+`replay_safe` tool hits a storage failure, REST returns
+`retryable_storage_unavailable` (503); retry with the same idempotency key and
+identical request.
+
+## MCP stdio adapter (experimental)
+
+The gateway can connect to multiple explicitly configured MCP servers. The
+server command is always selected by the local operator, never by the model:
+
+```powershell
+python -m primus_gateway --mcp-command C:\Tools\my-mcp-server.exe --mcp-name docs
+```
+
+Pass server arguments with repeatable `--mcp-arg` options (or use the desktop
+MCP editor). The adapter performs MCP initialization and tool discovery, then
+exposes only tools whose metadata declares `annotations.readOnlyHint: true` and
+does not declare `destructiveHint: true`; the remote input schema is used to
+validate calls. Tools without a read-only hint are hidden.
+
+**Important:** MCP annotations are advisory, not a security sandbox. A
+configured MCP server is arbitrary local code running with the user's OS
+permissions and may act independently of advertised tools. Only configure
+servers you trust. The gateway never launches model-supplied commands. This
+adapter covers MCP stdio tools only (not resources/prompts/installation).
+
+Additional servers use repeatable `--mcp-server` JSON objects with `name`,
+`command`, and `args`. Startup is all-or-nothing: if any configured server
+fails to initialize, started clients are closed and the gateway does not enter
+the polling loop. Each MCP request has a deadline; timeouts do not sandbox
+trusted code.
+
+## Streamable HTTP MCP (experimental)
+
+Use `--mcp-server` with a JSON object such as
+`{"name":"catalog","url":"https://example.com/mcp"}` (CLI) or configure it in
+the desktop MCP tab. For remote devices use HTTPS with a normally trusted
+certificate. Plain HTTP is accepted only on literal loopback addresses
+(`127.0.0.1` or `::1`); there is no insecure TLS bypass. The client does not
+follow redirects, forward Google credentials, use ambient HTTP proxies/cookies,
+or accept credentials/query parameters in endpoint URLs.
+
+This implements the handshake-based MCP revision 2025-03-26 with JSON and POST
+SSE responses, optional session IDs and best-effort session DELETE. Not
+included: legacy GET SSE, persistent server-initiated streams, sampling,
+elicitation, MCP OAuth, arbitrary custom headers, automatic session restart or
+replay of failed calls. Incompatible servers fail closed. Protocol reference:
+<https://modelcontextprotocol.io/specification/2025-03-26/basic/transports>.
+
+### Bearer credentials for HTTPS MCP
+
+Install `pip install -e ".[auth]"` and store a token in the OS credential store:
+
+```powershell
+python -m primus_gateway.mcp_secrets store --name catalog --url https://example.com/mcp
+```
+
+Windows uses Credential Locker, macOS Keychain, Linux Secret Service (running
+and unlocked desktop keyring required). There is no plaintext or
+environment-variable fallback. The output reference (32 lowercase hex chars)
+is placed in the explicit server definition:
+
+```json
+{"name":"catalog","url":"https://example.com/mcp","credential_ref":"<32 lowercase hexadecimal characters>"}
+```
+
+The token is looked up only at worker startup/discovery and sent only in the
+Authorization header to the configured HTTPS endpoint; never to Google, the
+journal or a stdio command argument. A reference is bound to server label, URL
+and random generation; editing label/URL detaches it. Delete a local reference
+with `python -m primus_gateway.mcp_secrets delete ...`; this is not remote
+revocation. Authenticated endpoints require HTTPS, including loopback.
+
+## SillyTavern headless mode (alpha)
+
+Read-only `st.*` tools plus `/mcp` expose SillyTavern cards, lorebooks and
+personas (and optional opt-in append-only ST JSONL chat storage) so any MCP/REST
+client can use ST content without SillyTavern running. See
+[ST_HEADLESS.md](../ST_HEADLESS.md) for the library layout, tools, chat
+storage and limits.

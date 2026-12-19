@@ -56,7 +56,9 @@ python -m primus_gateway --rest --tokens tokens.json --st-library ./library
 ```
 
 `library/` holds `cards/*.json`, `lorebooks/*.json`, `personas/*.json` (SillyTavern
-exports). Tokens: see the REST section; use a `read` scope token.
+exports). Create a private REST token file with
+`python -m primus_gateway.tokens create --output tokens.json --scopes read`;
+see [INSTALL.md](INSTALL.md) and [docs/TRANSPORTS.md](docs/TRANSPORTS.md).
 
 ### MCP (ChatGPT developer mode and other MCP clients)
 

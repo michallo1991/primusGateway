@@ -4,11 +4,12 @@ import hashlib
 import os
 from pathlib import Path
 from .storage import ensure_private_directory
+from . import paths
 
 
 @contextmanager
 def process_lock(name, root=None):
-    root = Path(root) if root is not None else Path.home() / ".universal-gateway" / "locks"
+    root = Path(root) if root is not None else paths.locks()
     ensure_private_directory(root)
     path = root / (hashlib.sha256(name.encode("utf-8")).hexdigest() + ".lock")
     with path.open("a+b") as handle:

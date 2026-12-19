@@ -8,23 +8,41 @@ version = "0.5.4"
 description = "Local plugin-based tool gateway with pluggable transports"
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+  { name = "Primus Gateway contributors" },
+]
+keywords = ["gateway", "mcp", "rest", "json-schema", "tools", "local-first"]
 classifiers = [
   "Development Status :: 3 - Alpha",
+  "Environment :: Console",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Internet :: WWW/HTTP :: HTTP Servers",
+  "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 requires-python = ">=3.10"
 dependencies = []
 
+[project.urls]
+Homepage = "https://github.com/michallo1991/primusGateway"
+Repository = "https://github.com/michallo1991/primusGateway"
+Issues = "https://github.com/michallo1991/primusGateway/issues"
+
 [project.optional-dependencies]
 docs = ["google-auth>=2,<3", "google-auth-oauthlib>=1.2,<2", "requests>=2,<3"]
 auth = ["keyring>=25,<26"]
+all = ["google-auth>=2,<3", "google-auth-oauthlib>=1.2,<2", "requests>=2,<3", "keyring>=25,<26"]
 
 [project.scripts]
 primus-gateway = "primus_gateway.__main__:main"
+primus-gateway-token = "primus_gateway.tokens:main"
+primus-gateway-mcp-secrets = "primus_gateway.mcp_secrets:main"
 
 [project.gui-scripts]
 primus-gateway-ui = "primus_gateway.desktop:main"

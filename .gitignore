@@ -5,7 +5,13 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+*.whl
+*.tar.gz
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 *.sqlite*
 *.db
 *.db-*

@@ -1,12 +1,15 @@
-"""Start a local stdin, Google Docs or Google Sheets gateway."""
+"""Run the local Primus Gateway over stdin, Google Docs/Sheets, REST or MCP."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import stat
 import sys
 
+from . import __version__, paths
 from .core import Gateway, Registry, encode
+from .diagnostics import diagnose, ready as installation_ready
 from .git_plugin import GitPlugin
 from .mcp_config import MCPPool, combined_servers, parse_server
 from .plugins import discover_plugins, load_plugins
@@ -29,11 +32,14 @@ def _prepare_private_storage(database):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", action="version", version="Primus Gateway " + __version__)
+    parser.add_argument("--diagnose", action="store_true",
+                        help="Print read-only local installation diagnostics as JSON and exit")
     parser.add_argument("--repo", type=Path)
     parser.add_argument("--allow", action="append", default=[],
                         help="Allowed committed path pattern; repeatable")
     parser.add_argument("--database", type=Path,
-                        default=Path.home() / ".universal-gateway" / "rpc.sqlite3")
+                        default=paths.database())
     transport = parser.add_mutually_exclusive_group()
     transport.add_argument("--document", type=document_id)
     transport.add_argument("--sheets", type=spreadsheet_id, help="Existing Sheets mailbox ID or URL")
@@ -86,6 +92,10 @@ def main():
     parser.add_argument("--list-plugins", action="store_true",
                         help="List installed plugin entry points and exit")
     args = parser.parse_args()
+    if args.diagnose:
+        report = diagnose()
+        print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
+        raise SystemExit(0 if installation_ready(report) else 1)
     if args.list_plugins:
         for name in sorted(discover_plugins()):
             print(name)
@@ -164,7 +174,8 @@ def main():
             oauth_client = args.oauth_client.expanduser().resolve(strict=True)
         except OSError:
             parser.error("Google OAuth desktop-client file does not exist")
-        token_file = (args.token_file or (Path.home() / ".universal-gateway" / ("token-sheets.json" if args.sheets or args.create_sheets else "token.json"))).expanduser().resolve()
+        token_file = (args.token_file or paths.token_file(
+            bool(args.sheets or args.create_sheets))).expanduser().resolve()
         if (not oauth_client.is_file()
                 or (repo_root and (oauth_client.is_relative_to(repo_root) or token_file.is_relative_to(repo_root)))
                 or oauth_client == database or token_file == database or token_file == oauth_client
