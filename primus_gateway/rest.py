@@ -57,6 +57,21 @@ ERROR_STATUS = {
     "unknown_request": 404,
     "tool_failed": 500,
     "invalid_tool_schema": 500,
+    # Tool-level outcomes caused by the caller's request (not by a gateway fault).
+    "path_denied": 403,
+    "not_found": 404,
+    "path_unavailable": 404,
+    "not_text": 422,
+    "commit_sha_required": 422,
+    "too_many_paths": 422,
+    "file_too_large": 422,
+    "diff_too_large": 422,
+    "chat_too_large": 422,
+    "base_changed": 409,
+    "base_not_ancestor": 409,
+    "count_mismatch": 409,
+    "chat_card_mismatch": 409,
+    "storage_unavailable": 503,
 }
 
 

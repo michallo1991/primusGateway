@@ -157,6 +157,29 @@ scope fingerprint), so IDs do not collide with stdin/Docs/Sheets. When a
 `retryable_storage_unavailable` (503); retry with the same idempotency key and
 identical request.
 
+### Error codes and HTTP statuses
+
+Failures keep the same short machine-readable code in the body
+(`{"error": "<code>", "message": "<code>"}`); the HTTP status tells clients
+whose fault it was. Unknown codes are reported as 500 so that internals never
+leak.
+
+| Status | Codes |
+| --- | --- |
+| 400 | `invalid_request` |
+| 403 | `approval_required`, `approval_denied`, `path_denied`, token lacks scope |
+| 404 | `tool_unavailable`, `unknown_request`, `not_found`, `path_unavailable` |
+| 409 | `request_id_conflict`, `outcome_unknown`, `base_changed`, `base_not_ancestor`, `count_mismatch`, `chat_card_mismatch` |
+| 413 | `request_too_large` |
+| 422 | `invalid_arguments`, `not_text`, `commit_sha_required`, `too_many_paths`, `file_too_large`, `diff_too_large`, `chat_too_large` |
+| 503 | `journal_unavailable`, `retryable_storage_unavailable`, `storage_unavailable` |
+| 500 | everything else (`tool_failed`, `invalid_tool_schema`, ...) |
+
+`invalid_arguments` is deliberately terse and does not name the offending
+field, because error codes are journaled and replayed verbatim. Read the exact
+argument schema of a tool from `/api/v1/openapi.json` (`parameters`) or, over
+MCP, from `tools/list` (`inputSchema`) before calling it.
+
 ## MCP stdio adapter (experimental)
 
 The gateway can connect to multiple explicitly configured MCP servers. The

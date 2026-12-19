@@ -1,6 +1,6 @@
 # Primus Gateway
 
-**Version 0.6.0-alpha.1 (`0.6.0a1`, alpha)** — *a local-first, extensible tool
+**Version 0.6.0-alpha.2 (`0.6.0a2`, alpha)** — *a local-first, extensible tool
 gateway connecting AI assistants to local data and tools through multiple
 transports.* Google Docs and Google Sheets are optional transports; Git,
 SillyTavern content, MCP servers and third-party plugins are optional adapters.

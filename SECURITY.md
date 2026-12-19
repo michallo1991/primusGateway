@@ -119,6 +119,10 @@ provider.
   data directory.
 - Google Docs/Sheets mailboxes are trusted transport channels, not
   authenticated model channels.
+- On Windows, POSIX permission bits (such as `0600` on token files and chat
+  logs) are not enforced by the filesystem. Keep private files inside your
+  user profile and rely on its default ACLs; do not place them in shared
+  folders.
 - A compromised local account or malicious local process with the same user
   permissions can read the gateway's files and memory; the OS credential store
   is not isolation from same-user malware.

@@ -6,9 +6,9 @@ prereleases until the project reaches a later stability stage.
 ## Versioning
 
 The package version in `pyproject.toml` and `primus_gateway/__init__.py` uses
-PEP 440 (`0.6.0a1`). The human-readable label in `__init__.py` and release
-titles uses `0.6.0-alpha.1`. Keep both in sync with `CHANGELOG.md` and the git
-tag (`v0.6.0-alpha.1`).
+PEP 440 (`0.6.0a2`). The human-readable label in `__init__.py` and release
+titles uses `0.6.0-alpha.2`. Keep both in sync with `CHANGELOG.md` and the git
+tag (`v0.6.0-alpha.2`).
 
 ## Release checklist
 
@@ -31,8 +31,8 @@ tag (`v0.6.0-alpha.1`).
 6. Tag and push:
 
    ```bash
-   git tag -a v0.6.0-alpha.1 -m "Primus Gateway 0.6.0-alpha.1"
-   git push origin v0.6.0-alpha.1
+   git tag -a v0.6.0-alpha.2 -m "Primus Gateway 0.6.0-alpha.2"
+   git push origin v0.6.0-alpha.2
    ```
 
 7. The `release` workflow runs the test suite, builds sdist/wheel, verifies the

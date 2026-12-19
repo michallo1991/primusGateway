@@ -562,9 +562,11 @@ class SillyTavernHeadless:
     def assemble_tool(self, args):
         if ("history" in args) == ("chat" in args):
             raise ToolError("invalid_arguments")
+        chat_user = None
         if "chat" in args:
             header, rows = self.chats.read(args["chat"])
             args = dict(args, history=chat_messages(header, rows))
+            chat_user = header.get("user_name")
         user = {"name": args.get("user_name"), "description": args.get("user_description")}
         if "persona" in args:
             persona = self.library.load("personas", args["persona"])
@@ -572,6 +574,8 @@ class SillyTavernHeadless:
                 raise ToolError("invalid_library_file")
             user = {"name": user["name"] or persona.get("name"),
                     "description": user["description"] or persona.get("description")}
+        if not user["name"] and isinstance(chat_user, str) and chat_user.strip():
+            user["name"] = chat_user  # precedence: argument, persona, then the chat's own player name
         return assemble(self.library.load("cards", args["card"]), self._books(args), user,
                         args["history"], scan_depth=args.get("scan_depth", 4),
                         max_lore_chars=args.get("max_lore_chars", 8000),
