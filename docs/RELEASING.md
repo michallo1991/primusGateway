@@ -6,9 +6,9 @@ prereleases until the project reaches a later stability stage.
 ## Versioning
 
 The package version in `pyproject.toml` and `primus_gateway/__init__.py` uses
-PEP 440 (`0.6.0a2`). The human-readable label in `__init__.py` and release
-titles uses `0.6.0-alpha.2`. Keep both in sync with `CHANGELOG.md` and the git
-tag (`v0.6.0-alpha.2`).
+PEP 440 (`0.6.0a3`). The human-readable label in `__init__.py` and release
+titles uses `0.6.0-alpha.3`. Keep both in sync with `CHANGELOG.md` and the git
+tag (`v0.6.0-alpha.3`).
 
 ## Release checklist
 
@@ -31,8 +31,8 @@ tag (`v0.6.0-alpha.2`).
 6. Tag and push:
 
    ```bash
-   git tag -a v0.6.0-alpha.2 -m "Primus Gateway 0.6.0-alpha.2"
-   git push origin v0.6.0-alpha.2
+   git tag -a v0.6.0-alpha.3 -m "Primus Gateway 0.6.0-alpha.3"
+   git push origin v0.6.0-alpha.3
    ```
 
 7. The `release` workflow runs the test suite, builds sdist/wheel, verifies the
@@ -67,7 +67,7 @@ After that, pushing a `v*` tag runs tests, builds, publishes the GitHub
 prerelease and (after environment approval) uploads to PyPI. A version can be
 uploaded to PyPI only once and can never be replaced; yanking is the only
 remedy, so publish only from a tag whose GitHub Release you already verified.
-Versions such as `0.6.0a2` are pre-releases: `pip install primus-gateway`
+Versions such as `0.6.0a3` are pre-releases: `pip install primus-gateway`
 ignores them, and users install with `pip install --pre primus-gateway`.
 To publish a tag that already exists, run the workflow manually
 (*workflow_dispatch*) with that tag.

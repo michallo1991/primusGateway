@@ -130,10 +130,10 @@ class ReleaseMetadataTest(unittest.TestCase):
         match = re.search(r'^version\s*=\s*"([^"]+)"', pyproject, re.MULTILINE)
         self.assertIsNotNone(match)
         self.assertEqual(match.group(1), primus_gateway.__version__)
-        self.assertEqual(primus_gateway.__version__, "0.6.0a2")
-        self.assertEqual(primus_gateway.VERSION_LABEL, "0.6.0-alpha.2")
+        self.assertEqual(primus_gateway.__version__, "0.6.0a3")
+        self.assertEqual(primus_gateway.VERSION_LABEL, "0.6.0-alpha.3")
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        self.assertIn("0.6.0-alpha.2", changelog)
+        self.assertIn("0.6.0-alpha.3", changelog)
         manifest = (ROOT / "MANIFEST.in").read_text(encoding="utf-8")
         self.assertIn("recursive-include examples *.py *.md", manifest)
 

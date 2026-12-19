@@ -5,6 +5,19 @@ semantic versioning intent while remaining an alpha.
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.6.0-alpha.3 (`0.6.0a3`) — 2026-12-19
+
+First release intended for PyPI (`pip install --pre primus-gateway`).
+
+### Security
+- REST: a token passed in the `/mcp/t/<token>` URL form is masked
+  (`<redacted>`) in the access log and on the console.
+- REST: a loopback listener rejects a foreign `Host` header with 403
+  `forbidden_host` (DNS-rebinding protection). TLS listeners on external
+  interfaces are unchanged.
+
 ### Added
 - Release workflow job `pypi` using PyPI Trusted Publishing, disabled until the
   repository variable `PYPI_PUBLISH` is `true`; setup steps in `docs/RELEASING.md`.
