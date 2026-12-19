@@ -8,7 +8,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import __version__, paths
+from . import VERSION_LABEL, __version__, paths
 
 
 def _available(module: str) -> bool:
@@ -35,6 +35,7 @@ def diagnose() -> dict:
     }
     return {
         "version": __version__,
+        "version_label": VERSION_LABEL,
         "python": {
             "version": platform.python_version(),
             "supported": sys.version_info >= (3, 10),

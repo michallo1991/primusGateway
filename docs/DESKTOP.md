@@ -3,6 +3,10 @@
 The optional Tk desktop panel runs the same CLI worker as a local subprocess.
 It is a convenience front-end; it is not a separate RPC engine.
 
+![Primus Gateway desktop panel — Connection](images/desktop-panel.png)
+
+![Primus Gateway desktop panel — Tools and permissions](images/desktop-tools.png)
+
 ## Run
 
 Install the package into a Python environment that includes Tk, for example:

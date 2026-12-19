@@ -8,5 +8,6 @@ include GEM.md
 include GEM_SHEETS.md
 include PLUGIN_SDK.md
 include ST_HEADLESS.md
-recursive-include docs *.md
-recursive-include examples *.py
+recursive-include docs *.md *.png
+include .editorconfig
+recursive-include examples *.py *.md

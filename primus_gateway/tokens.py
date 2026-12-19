@@ -17,17 +17,22 @@ def create(*, path, scopes=("read",), campaign_id=None, force=False):
     if not scopes or not set(scopes) <= SCOPES:
         raise ValueError("scopes must be a non-empty subset of: read, write")
     target = Path(path).expanduser().resolve()
+    if target.exists() and not target.is_file():
+        raise ValueError("private storage target must be a regular file")
     if target.exists() and not force:
         raise FileExistsError("token file already exists (use --force to replace it)")
-    ensure_private_file(target)
     token, metadata = generate_token(scopes=scopes, campaign_id=campaign_id)
     entry = {"token": token, **metadata}
     temporary = target.with_name(target.name + ".tmp")
     ensure_private_file(temporary)
-    temporary.write_text(json.dumps([entry], ensure_ascii=False, indent=2) + "\n",
-                         encoding="utf-8")
     try:
+        temporary.write_text(json.dumps([entry], ensure_ascii=False, indent=2) + "\n",
+                             encoding="utf-8")
+        if os.name != "nt":
+            os.chmod(temporary, 0o600)
         os.replace(temporary, target)
+        if os.name != "nt":
+            os.chmod(target, 0o600)
     finally:
         temporary.unlink(missing_ok=True)
     return entry

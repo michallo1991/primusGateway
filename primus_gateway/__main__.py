@@ -7,7 +7,7 @@ from pathlib import Path
 import stat
 import sys
 
-from . import __version__, paths
+from . import VERSION_LABEL, __version__, paths
 from .core import Gateway, Registry, encode
 from .diagnostics import diagnose, ready as installation_ready
 from .git_plugin import GitPlugin
@@ -32,7 +32,8 @@ def _prepare_private_storage(database):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", action="version", version="Primus Gateway " + __version__)
+    parser.add_argument("--version", action="version",
+                        version="Primus Gateway " + VERSION_LABEL + " (" + __version__ + ")")
     parser.add_argument("--diagnose", action="store_true",
                         help="Print read-only local installation diagnostics as JSON and exit")
     parser.add_argument("--repo", type=Path)

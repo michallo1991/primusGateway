@@ -1,13 +1,27 @@
 # Primus Gateway
 
-**Version 0.5.4 (alpha)** — a standalone, local-first tool gateway with
-pluggable transports. Google Docs and Google Sheets are optional transports;
-Git, SillyTavern content, MCP servers and third-party plugins are optional
-adapters. The core needs only the Python standard library and makes no model
-calls and no network requests by itself.
+**Version 0.6.0-alpha.1 (`0.6.0a1`, alpha)** — *a local-first, extensible tool
+gateway connecting AI assistants to local data and tools through multiple
+transports.* Google Docs and Google Sheets are optional transports; Git,
+SillyTavern content, MCP servers and third-party plugins are optional adapters.
+The core needs only the Python standard library and makes no model calls and no
+network requests by itself.
 
 This repository is independent of World of Primus: it imports no campaign
-code and ships no campaign data or history.
+code and ships no campaign data or history. The gateway is not a sandbox and is
+not a multi-tenant public server; its security model assumes a trusted local
+operator.
+
+![Primus Gateway desktop panel](docs/images/desktop-panel.png)
+
+Typical uses include giving an assistant controlled read access to selected
+files in a private repository, talking to an assistant through Google
+Sheets/Docs when native MCP tools are unavailable, exposing local tools over
+MCP or REST, and building custom local agent workflows.
+
+Try it without any account or model: run the
+[offline demo](docs/DEMO.md) against the sample repository in
+[`examples/demo_repo`](examples/demo_repo).
 
 ## Features
 
@@ -180,7 +194,8 @@ primus-gateway-ui
 
 The panel needs Tk and the `all` or `docs` extra for Google transports.
 Profiles, tool policy, discovery and MCP management are described in
-**[docs/DESKTOP.md](docs/DESKTOP.md)**.
+**[docs/DESKTOP.md](docs/DESKTOP.md)** (see the
+[Tools & permissions screenshot](docs/images/desktop-tools.png)).
 
 ## Private storage
 
@@ -214,6 +229,7 @@ logging. Read the full model and operational checklist in
 
 ## Documentation
 
+- [docs/DEMO.md](docs/DEMO.md) — offline demo with a sample non-Primus repository
 - [INSTALL.md](INSTALL.md) — installation, extras, storage, upgrade and troubleshooting
 - [SECURITY.md](SECURITY.md) — threat model, protections, checklist and reporting
 - [docs/TRANSPORTS.md](docs/TRANSPORTS.md) — stdin, Docs, Sheets, REST, MCP, HTTPS credentials
@@ -223,6 +239,7 @@ logging. Read the full model and operational checklist in
 - [PLUGIN_SDK.md](PLUGIN_SDK.md) — plugin entry point contract and lifecycle
 - [GEM.md](GEM.md) / [GEM_SHEETS.md](GEM_SHEETS.md) — model instructions for Google mailboxes
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development, tests and pull requests
+- [docs/RELEASING.md](docs/RELEASING.md) — release checklist and versioning
 - [CHANGELOG.md](CHANGELOG.md) — version history
 
 ## Development

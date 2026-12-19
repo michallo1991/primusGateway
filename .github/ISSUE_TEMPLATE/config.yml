@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability (private)
+    url: https://github.com/michallo1991/primusGateway/security/advisories/new
+    about: Do not open a public issue with exploit details, tokens, credentials or private data.

@@ -2,6 +2,8 @@ import contextlib
 import io
 import json
 import os
+import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -13,6 +15,7 @@ from primus_gateway import paths
 from primus_gateway.diagnostics import diagnose, ready
 from primus_gateway import tokens
 from primus_gateway.rest import load_tokens
+from primus_gateway.storage import ensure_private_file
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -107,6 +110,32 @@ class TokenHelperTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError):
                 tokens.create(path=Path(tmp) / "tokens.json", scopes=["admin"])
+
+    def test_private_file_helper_creates_missing_file_with_private_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "private" / "new-token.json"
+            ensure_private_file(target)
+            self.assertTrue(target.is_file())
+            self.assertEqual(target.read_text(encoding="utf-8"), "")
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(target.parent.stat().st_mode), 0o700)
+                self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+            self.assertFalse(target.with_name(target.name + ".tmp").exists())
+
+
+class ReleaseMetadataTest(unittest.TestCase):
+    def test_package_version_and_release_label_are_consistent(self):
+        import primus_gateway
+        pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        match = re.search(r'^version\s*=\s*"([^"]+)"', pyproject, re.MULTILINE)
+        self.assertIsNotNone(match)
+        self.assertEqual(match.group(1), primus_gateway.__version__)
+        self.assertEqual(primus_gateway.__version__, "0.6.0a1")
+        self.assertEqual(primus_gateway.VERSION_LABEL, "0.6.0-alpha.1")
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn("0.6.0-alpha.1", changelog)
+        manifest = (ROOT / "MANIFEST.in").read_text(encoding="utf-8")
+        self.assertIn("recursive-include examples *.py *.md", manifest)
 
 
 if __name__ == "__main__":

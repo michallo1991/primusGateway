@@ -7,8 +7,8 @@ applied to the latest released minor version on `main`:
 
 | Version | Supported |
 | --- | --- |
-| 0.5.x | yes |
-| earlier | no |
+| 0.6.x (alpha) | yes |
+| 0.5.x and earlier | no |
 
 ## Reporting a vulnerability
 
@@ -16,9 +16,10 @@ Do **not** open a public issue with exploit details, tokens, private campaign
 content or credentials.
 
 Use GitHub's private vulnerability reporting / Security Advisory feature for
-this repository:
+this repository (enabled for this public repository):
 
-1. Open **Security → Report a vulnerability** on the repository page.
+1. Open **Security → Report a vulnerability** on the repository page, or use
+   [the private advisory form](https://github.com/michallo1991/primusGateway/security/advisories/new).
 2. Include affected version, Python/OS, a minimal reproduction and a
    description of the impact.
 3. Remove private data, real OAuth files, journal databases and tokens from all
