@@ -162,6 +162,14 @@ class Chats(unittest.TestCase):
         page = self.call(r, "st.chat.read", chat="run1", offset=1, limit=5)
         self.assertEqual((page["count"], len(page["messages"]), page["next"]), (2, 1, None))
 
+    def test_chat_player_name_feeds_user_macro_unless_overridden(self):
+        r = self.registry(True)
+        self.call(r, "st.chat.open", chat="named", card="Mira", user_name="Val")
+        self.assertEqual(self.call(r, "st.assemble", card="Mira", chat="named")["first_message"],
+                         "Hello, Val.")
+        explicit = self.call(r, "st.assemble", card="Mira", chat="named", user_name="Zed")
+        self.assertEqual(explicit["first_message"], "Hello, Zed.")
+
     def test_retry_cannot_duplicate_and_validation(self):
         from primus_gateway.core import ToolError
         r = self.registry(True)

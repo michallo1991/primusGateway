@@ -7,6 +7,30 @@ semantic versioning intent while remaining an alpha.
 
 Nothing yet.
 
+## 0.6.0-alpha.2 (`0.6.0a2`) — 2026-12-19
+
+Fixes found while verifying the 0.6.0-alpha.1 release from its published wheel.
+
+### Fixed
+- REST: tool errors caused by the caller's request no longer return HTTP 500.
+  `path_denied` is now 403; `not_found` and `path_unavailable` 404;
+  `base_changed`, `base_not_ancestor`, `count_mismatch` and `chat_card_mismatch`
+  409; `not_text`, `commit_sha_required`, `too_many_paths`, `file_too_large`,
+  `diff_too_large` and `chat_too_large` 422; `storage_unavailable` 503. Error
+  codes and response bodies are unchanged; only the HTTP status differs, so
+  monitoring no longer counts client mistakes as server failures. Unknown codes
+  still map to 500.
+- SillyTavern headless: `st.assemble` with `chat` now uses the chat's own player
+  name for `{{user}}` (precedence: `user_name` argument, persona, chat header)
+  instead of falling back to "User".
+
+### Documentation
+- `docs/TRANSPORTS.md`: table of error codes and HTTP statuses, and a note that
+  `invalid_arguments` is intentionally terse (read the tool schema from
+  `/api/v1/openapi.json` or MCP `tools/list`).
+- `SECURITY.md`: on Windows, POSIX mode bits (0600) are not enforced; protect
+  private files through the user profile ACLs.
+
 ## 0.6.0-alpha.1 (`0.6.0a1`) — 2026-12-19
 
 First public alpha release preparation.
