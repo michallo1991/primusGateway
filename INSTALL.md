@@ -80,6 +80,43 @@ After installation the package also provides console entry points:
 | `primus-gateway-ui` | `python -m primus_gateway.desktop` |
 | `primus-gateway-token` | `python -m primus_gateway.tokens` |
 | `primus-gateway-mcp-secrets` | `python -m primus_gateway.mcp_secrets` |
+| `primus-gateway-setup` | `python -m primus_gateway.setup_wizard` |
+
+## Guided first-run setup
+
+After installation, `primus-gateway-setup` (or
+`python -m primus_gateway.setup_wizard`) turns "I have a repository and an AI
+client" into a working local gateway. Run it without arguments for the
+interactive version.
+
+What it does:
+
+1. Checks Python and Git (the same facts as `--diagnose`).
+2. Validates what you expose: the repository must be a Git repository with at
+   least one commit, must not be a drive root or your home folder, and the data
+   folder must be outside it. Patterns made only of wildcards (`*`, `**/*`),
+   absolute paths and `..` are refused; patterns that look like secrets or that
+   cross folders get a warning.
+3. Creates a private token (`read`; `read` + `write` only if you enable
+   SillyTavern chat storage with `--st-chats`).
+4. Writes `start.ps1`, `start.sh` and client snippets
+   (`client-claude-code.txt`, `client-generic-mcp.json`, `client-rest.txt`) to
+   `<data folder>/setup/<name>/`. The snippets contain your token, so they are
+   private files; the terminal only shows their paths.
+5. Starts the gateway on a free loopback port, checks `/health`, checks that a
+   request without a token is refused, checks that your token lists tools, and
+   stops it again (skip with `--no-verify`).
+
+Options: `--repo`, `--allow` (repeatable), `--st-library`, `--st-chats`,
+`--name`, `--port` (default 8080; the next free port is used if busy),
+`--force` (replace a setup of the same name), `--no-verify`. Exit codes: 0 ok,
+1 self-test failed, 2 invalid input.
+
+It never edits other applications' settings and never writes into the exposed
+repository. Google Sheets/Docs transports need your own OAuth client and are
+not configured by the wizard; follow [docs/TRANSPORTS.md](docs/TRANSPORTS.md).
+The launch scripts record the Python used during setup; rerun the wizard with
+`--force` if you move or recreate the virtual environment.
 
 ## Verify the installation
 

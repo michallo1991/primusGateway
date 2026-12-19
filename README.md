@@ -108,6 +108,24 @@ platform notes, storage paths, upgrades and troubleshooting.
 
 ## Quick start
 
+### 0. Guided setup (recommended)
+
+```bash
+primus-gateway-setup
+```
+
+The wizard checks your installation, asks which Git repository (and optionally
+which SillyTavern library) to expose, validates the allowed paths, creates a
+private read-only token, writes start scripts and ready-to-copy client
+snippets, and then starts the gateway once to prove it answers. Everything
+stays on `127.0.0.1`; the token is never printed. Non-interactive form:
+
+```bash
+primus-gateway-setup --repo ~/projects/app --allow README.md --allow "docs/*"
+```
+
+See [INSTALL.md](INSTALL.md#guided-first-run-setup) for details.
+
 ### 1. Stdin transport (no listener)
 
 ```powershell

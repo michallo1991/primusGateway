@@ -5,7 +5,12 @@ semantic versioning intent while remaining an alpha.
 
 ## Unreleased
 
-Nothing yet.
+### Added
+- `primus-gateway-setup` first-run wizard (`python -m primus_gateway.setup_wizard`):
+  interactive or flag-driven setup that validates the exposed repository and
+  allow-list, creates a private token, writes launch scripts and client
+  snippets, and self-tests a real gateway process. Local-first and read-only by
+  default; the token is never printed.
 
 ## 0.6.0-alpha.2 (`0.6.0a2`) — 2026-12-19
 
