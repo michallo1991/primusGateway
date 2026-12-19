@@ -88,9 +88,12 @@ jobs:
         working-directory: ${{ runner.temp }}
         shell: bash
         run: |
-          python -I -m primus_gateway.tokens create --output "$RUNNER_TEMP/token-check.json" --scopes read
-          python -I -m primus_gateway.tokens check --tokens "$RUNNER_TEMP/token-check.json"
-          python -I -c "import os,stat,sys; p=os.path.join(os.environ['RUNNER_TEMP'],'token-check.json'); mode=stat.S_IMODE(os.stat(p).st_mode); assert os.name=='nt' or not mode & 0o077, oct(mode); print('Token file permissions OK', oct(mode))"
+          token_dir="$RUNNER_TEMP/gw-token-check"
+          mkdir -p "$token_dir"
+          chmod 700 "$token_dir"
+          python -I -m primus_gateway.tokens create --output "$token_dir/token-check.json" --scopes read
+          python -I -m primus_gateway.tokens check --tokens "$token_dir/token-check.json"
+          python -I -c "import os,stat; p=os.path.join(os.environ['RUNNER_TEMP'],'gw-token-check','token-check.json'); mode=stat.S_IMODE(os.stat(p).st_mode); assert os.name=='nt' or not mode & 0o077, oct(mode); print('Token file permissions OK', oct(mode))"
       - name: Upgrade the installed wheel in place
         shell: bash
         run: |

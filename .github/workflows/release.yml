@@ -91,6 +91,7 @@ jobs:
       - name: Create or update prerelease
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         shell: bash
         run: |
