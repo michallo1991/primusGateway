@@ -33,3 +33,7 @@ Use fresh IDs for subsequent calls. Tool discovery is specific to the
 universal gateway; campaign adapters provide their own operation catalog.
 If Gemini cannot append or re-read the existing spreadsheet reliably,
 stop rather than pretending the operation succeeded.
+
+When the gateway exposes `agent.*` tools (the `agent_harness` module), also
+follow [GEM_AGENT.md](GEM_AGENT.md) for workspace inspection, edits,
+command jobs, verification and safety rules.

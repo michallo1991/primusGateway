@@ -67,10 +67,12 @@ concrete transports and modules together.
 - **New transport**: wrap `Gateway.handle` / `Gateway.responses` with the
   transport's authentication and framing; keep `{"op","args"}` and the
   existing error codes. Do not add another journal or session manager.
-- **Future modules (Git, SillyTavern, Local LLM, ...)**: Git and SillyTavern
-  are built-in modules today; a Local LLM module can declare its process or
-  network permissions and config schema without core changes. World of
-  Primus uses the same core/adapters directly and needs no module manager.
+- **Built-in domain modules**: Git, SillyTavern, live SillyTavern, MCP and the
+  agent harness (`primus_gateway/agent_harness/`, `agent.*`) use the same
+  module contract without touching the core or transports. A Local LLM module
+  can likewise declare its process or network permissions and config schema
+  without core changes. World of Primus uses the same core/adapters directly
+  and needs no module manager.
 
 ## Non-goals / boundaries
 

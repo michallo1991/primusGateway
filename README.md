@@ -65,6 +65,29 @@ keeps the original six tools and journal fingerprint. See
 [GIT_MODULE.md](GIT_MODULE.md) for configuration, operations, limits,
 security and REST/MCP/Sheets examples.
 
+### Agent harness module
+
+The built-in `agent_harness` module (`agent.*`) lets an external chat model,
+for example Gemini through the Google Docs/Sheets mailbox, inspect and edit
+explicitly configured workspaces and run operator-allowed command jobs on the
+gateway computer. It offers `agent.info`, `agent.list`, `agent.read`,
+`agent.search`, `agent.write`, `agent.edit`, `agent.exec` plus in-memory
+background job tools (`agent.jobs`, `agent.job_status`, `agent.job_cancel`).
+Reads are read-only; writes and commands are `writes_local` and require
+operator-configured paths, patterns, command allowlists and/or an explicit
+shell prefix. The module is not a sandbox and is activated only explicitly:
+
+```powershell
+python -m primus_gateway `
+  --module-config agent_harness=@C:\Private\agent-harness.json `
+  --document DOCUMENT_ID --oauth-client C:\Private\oauth-client.json
+```
+
+Use [GEM.md](GEM.md) or [GEM_SHEETS.md](GEM_SHEETS.md) for the mailbox format
+and [GEM_AGENT.md](GEM_AGENT.md) for agent workflow instructions. See
+[AGENT_HARNESS.md](AGENT_HARNESS.md) for configuration, operations, limits,
+permissions, security and REST/MCP/stdin examples.
+
 ## MCP stdio adapter (experimental)
 
 The gateway can connect to multiple explicitly configured MCP servers. The server
@@ -125,9 +148,12 @@ editor can also forge responses; this is a trusted mailbox, not an
 authenticated model channel. The local journal contains private results.
 Do not expose secrets even if committed; filename exclusions are not a
 secret scanner. Use a dedicated checkout and narrow allowlist. Local
-plugin code is trusted Python code, not sandboxed. The registry only
-exposes explicitly enabled read-only tools. No Git writes, shell tool or
-remote Git operations. MCP server execution must be explicitly configured
+plugin code is trusted Python code, not sandboxed. The registry exposes only
+explicitly enabled tools; the Git module is read-only and has no writes,
+shell or remote Git operations. Local commands and file writes are available
+only when the operator explicitly configures and grants the `agent_harness`
+module (see [AGENT_HARNESS.md](AGENT_HARNESS.md)); configured commands are not
+sandboxed. MCP server execution must be explicitly configured
 by the local operator; the configured server itself is trusted code and
 is not sandboxed. There is no automatic document rotation and the local
 journal is never pruned automatically; Docs archiving is opt-in.
@@ -182,17 +208,18 @@ python -m primus_gateway --module hello --grant-permission example.greet
 python -m primus_gateway --repo C:\Projects\Example --allow README.md --disable-module git
 ```
 
-Built-in modules `git`, `sillytavern`, `sillytavern_live` and `mcp` wrap the
-existing adapters and are activated by the existing flags below or, for Git
-multi-repository configuration / live SillyTavern, `--module-config
-git=JSON` / `--module-config git=@FILE` / `--module-config sillytavern_live=...`.
-Legacy activation flags and `--module-config git` implicitly grant the
-permissions declared by the module they activate; explicit `--module` entries
-require `--grant-permission` for declared permissions. `--module-config
-NAME=JSON` also accepts `NAME=@PATH` for a local JSON file. Permissions are
-activation gates, not a sandbox. Existing CLI invocations without the new
-flags keep the same journal channel fingerprint. See [GIT_MODULE.md](GIT_MODULE.md)
-for the Git module.
+Built-in modules `git`, `sillytavern`, `sillytavern_live`, `agent_harness` and
+`mcp` wrap the existing adapters and are activated by the existing flags below
+or, for Git multi-repository configuration, live SillyTavern or the agent
+harness, `--module-config git=JSON` / `--module-config sillytavern_live=...` /
+`--module-config agent_harness=...`. Legacy activation flags and
+`--module-config` for configurable built-ins implicitly grant the permissions
+declared by the module they activate; explicit `--module` entries require
+`--grant-permission` for declared permissions. `--module-config NAME=JSON`
+also accepts `NAME=@PATH` for a local JSON file. Permissions are activation
+gates, not a sandbox. Existing CLI invocations without the new flags keep the
+same journal channel fingerprint. See [GIT_MODULE.md](GIT_MODULE.md) and
+[AGENT_HARNESS.md](AGENT_HARNESS.md).
 
 ## Plugin contract
 

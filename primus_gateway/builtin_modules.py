@@ -5,13 +5,15 @@ stay unchanged and remain directly usable by third-party launch scripts such
 as the World of Primus headless bridge.  These lightweight modules only add
 the common metadata, configuration schema and permission declarations.
 """
+from .agent_harness import AgentHarnessModule, harness_permissions
 from .git_repositories import GitRepositories
 from .mcp_config import MCPPool
 from .modules import Module, ModuleError
 from .st_headless import SillyTavernHeadless
 from .st_live import SillyTavernLiveModule
 
-BUILTIN_MODULE_NAMES = ("git", "sillytavern", "sillytavern_live", "mcp")
+BUILTIN_MODULE_NAMES = ("git", "sillytavern", "sillytavern_live", "mcp", "agent_harness")
+CONFIGURABLE_BUILTIN_MODULES = frozenset(("git", "sillytavern_live", "agent_harness"))
 MCP_PERMISSIONS = ("process.exec", "network.access", "credential.read")
 
 

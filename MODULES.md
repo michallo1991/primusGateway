@@ -211,12 +211,16 @@ the exact historical journal fingerprint.
 | `git` | `--repo PATH --allow PATTERN` (legacy) or `--module-config git=...` | legacy `{"repo": str, "allow": [str]}` or multi-repo `{"repositories": {alias: {"path": str, "allow": [str], "description": str?}}}` | `repository.read`, `process.exec` | legacy: `git.head`, `git.tree`, `git.read`, `git.search`, `git.log`, `git.diff`; multi adds `git.repos`, `git.status`, `git.files`, `git.show`, `git.branches`, `git.tags` and alias-based `git.head`, `git.read`, `git.search`, `git.log`, `git.diff` (see [GIT_MODULE.md](GIT_MODULE.md)) |
 | `sillytavern` | `--st-library DIR` (and `--st-chats`) | `{"library": str, "chats": bool}` | `library.read` (+ `library.write` with chats) | `st.*` (Primus stateless content engine) |
 | `sillytavern_live` | `--module-config sillytavern_live=...` (experimental real ST control via headless Chromium/CDP; `backend: "simulator"` for deterministic tests/demos) | `{"backend": "cdp" or "simulator", "st_url": str, "cdp_url": str, "allow_generation": bool, "timeout": number, "generation_timeout": number}` | `sillytavern.control` (+ `sillytavern.generate` when `allow_generation` is true) | `st.live.*` (see [SILLYTAVERN_LIVE.md](SILLYTAVERN_LIVE.md)) |
+| `agent_harness` | `--module-config agent_harness=...` (agentic workspace file and command tools for external chat models) | `{"workspaces": {alias: {"root": str, "read"?: [str], "write"?: [str], "exclude"?: [str], "commands"?: [str], "shell"?: [str], "timeout"?: int, "max_output"?: int}}, "max_jobs"?: int}` | `workspace.read` (+ `workspace.write` when any `write` patterns; `process.exec` when any `commands` or `shell`) | `agent.info`, `agent.list`, `agent.read`, `agent.search`, `agent.write`, `agent.edit`, `agent.exec`, `agent.jobs`, `agent.job_status`, `agent.job_cancel` (write/exec/job tools omitted when no workspace enables them; see [AGENT_HARNESS.md](AGENT_HARNESS.md)) |
 | `mcp` | `--mcp-command`, `--mcp-server`, ... | `{"servers": [...]}` | `process.exec` / `network.access` / `credential.read` depending on servers | `mcp_<label>.*` |
 
-All three are always present in the module report (as `disabled` when not
-configured), so `--list-modules` shows what the gateway can run. The original
-adapter classes (`GitPlugin`, `SillyTavernHeadless`, `MCPPool`) are unchanged
-and remain directly usable without the module manager.
+All built-in modules are always present in the module report (as `disabled`
+when not configured), so `--list-modules` shows what the gateway can run. The
+original adapter classes (`GitPlugin`, `SillyTavernHeadless`, `MCPPool`) are
+unchanged and remain directly usable without the module manager; the agent
+harness is implemented as a built-in module package in
+`primus_gateway/agent_harness/` and can also be loaded programmatically with
+`AgentHarnessModule`.
 
 ## Legacy plugins
 

@@ -57,6 +57,25 @@ ERROR_STATUS = {
     "unknown_request": 404,
     "tool_failed": 500,
     "invalid_tool_schema": 500,
+    # Agent harness tool-level outcomes caused by the caller's request.
+    "path_denied": 403,
+    "command_not_allowed": 403,
+    "shell_not_allowed": 403,
+    "workspace_not_found": 404,
+    "path_not_found": 404,
+    "job_not_found": 404,
+    "file_changed": 409,
+    "not_a_file": 422,
+    "not_a_directory": 422,
+    "not_text": 422,
+    "file_too_large": 422,
+    "file_exists": 422,
+    "file_not_found": 422,
+    "edit_no_match": 422,
+    "edit_not_unique": 422,
+    "command_not_found": 422,
+    "job_limit_reached": 422,
+    "harness_closed": 503,
 }
 
 

@@ -28,3 +28,7 @@ Use tools.describe before calling an unfamiliar tool. Respect pagination
 and commit SHAs. If the base changes, fetch a new HEAD and restart the
 read. Do not request disallowed paths or attempt to bypass restrictions.
 If document edits or repeated reads are unavailable, say so and stop.
+
+When the gateway exposes `agent.*` tools (the `agent_harness` module), also
+follow [GEM_AGENT.md](GEM_AGENT.md) for workspace inspection, edits,
+command jobs, verification and safety rules.
