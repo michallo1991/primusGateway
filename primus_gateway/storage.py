@@ -29,6 +29,19 @@ def ensure_private_file(path):
     ensure_private_directory(path.parent)
     if path.exists() and not path.is_file():
         raise ValueError("private storage target must be a regular file")
-    if os.name != "nt" and path.exists():
+    if not path.exists():
+        # Create the file ourselves with mode 0600; relying on the process
+        # umask after Path.write_text() created it as 0644 on Linux was the
+        # cause of the public token-permission regression.
+        try:
+            descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            if not path.is_file():
+                raise ValueError("private storage target must be a regular file") from None
+        else:
+            os.close(descriptor)
+    if os.name != "nt":
         os.chmod(path, 0o600)
+        if stat.S_IMODE(path.stat().st_mode) & 0o077:
+            raise PermissionError("private storage file is accessible to group or other users")
     return path

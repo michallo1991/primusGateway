@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from primus_gateway.core import MAX_REQUEST, Gateway, Registry
+from primus_gateway.core import MAX_REQUEST, Gateway, Registry, ToolError
 from primus_gateway.rest import (
     MAX_BATCH_CALLS,
     ApiError,
@@ -158,6 +158,28 @@ class HandleRequestTest(unittest.TestCase):
         with self.assertRaises(ApiError) as caught:
             self.call("demo.echo", {})
         self.assertEqual((caught.exception.status, caught.exception.code), (422, "invalid_arguments"))
+
+    def test_tool_errors_caused_by_the_caller_map_to_4xx(self):
+        def failing(code):
+            def handler(arguments):
+                raise ToolError(code)
+            return handler
+
+        registry = Registry()
+        expected = {"path_denied": 403, "not_found": 404, "base_changed": 409,
+                    "count_mismatch": 409, "file_too_large": 422, "git_failed": 500}
+        for code in expected:
+            registry.add("demo." + code, failing(code), code, {"type": "object"},
+                         enabled=True, read_only=True)
+        gateway = Gateway(registry, ":memory:", "rest-status-test")
+        self.addCleanup(gateway.close)
+        rest = RestGateway(gateway, self.tokens)
+        for code, status in expected.items():
+            body = json.dumps({"tool": "demo." + code, "arguments": {}}).encode()
+            with self.assertRaises(ApiError) as caught:
+                rest.handle_request("POST", "/api/v1/call",
+                                    {"Authorization": "Bearer read-token"}, body)
+            self.assertEqual((caught.exception.status, caught.exception.code), (status, code))
 
     def test_batch_checks_all_scopes_before_journalling(self):
         headers = {"Authorization": "Bearer read-token"}
@@ -328,6 +350,19 @@ class LiveServerTest(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(set(payload), {"error", "message"})
         self.assertNotIn("Traceback", json.dumps(payload))
+
+    def test_foreign_host_header_is_refused_on_loopback(self):
+        # DNS rebinding: a page on evil.example resolving to 127.0.0.1 sends its own Host.
+        status, payload = self.request("GET", "/api/v1/health", {"Host": "evil.example"})
+        self.assertEqual((status, payload["error"]), (403, "forbidden_host"))
+        for host in ("127.0.0.1:8080", "localhost", "[::1]:9"):
+            self.assertEqual(self.request("GET", "/api/v1/health", {"Host": host})[0], 200)
+
+    def test_secret_url_token_is_not_written_to_the_access_log(self):
+        self.request("POST", "/mcp/t/live-token", {"Content-Type": "application/json"}, body="{}")
+        logged = json.dumps(self.server.access_log)
+        self.assertNotIn("live-token", logged)
+        self.assertIn("/mcp/t/<redacted>", logged)
 
 
 class ListenerSafetyTest(unittest.TestCase):

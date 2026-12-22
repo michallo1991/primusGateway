@@ -5,20 +5,27 @@ on:
     branches:
       - main
       - "feature/**"
+    tags:
+      - "v*"
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Python ${{ matrix.python-version }} / ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python-version: ["3.10", "3.11", "3.12"]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out source
@@ -29,33 +36,75 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install package
         run: |
-          python -m pip install --upgrade pip setuptools
+          python -m pip install --upgrade pip "setuptools>=77"
           python -m pip install -e .
-      - name: Install Google Docs extras
+      - name: Install optional extras for one matrix leg
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
-        run: python -m pip install -e ".[docs]"
+        run: python -m pip install -e ".[docs,auth]"
       - name: Compile
         run: python -m compileall -q primus_gateway tests
+      - name: Check installation diagnostics and version
+        run: |
+          python -m primus_gateway --version
+          python -m primus_gateway --diagnose
       - name: Run tests
         run: python -m unittest discover -s tests -v
 
   installed-wheel:
-    name: Installed wheel / Python 3.14 / Windows
-    runs-on: windows-latest
+    name: Installed wheel / Python ${{ matrix.python-version }} / ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            python-version: "3.14"
+          - os: ubuntu-latest
+            python-version: "3.13"
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
-      - name: Install non-editable package and optional dependencies
-        run: python -m pip install ".[docs,auth]"
+          python-version: ${{ matrix.python-version }}
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build
+      - name: Install wheel non-editable with optional dependencies
+        shell: bash
+        run: |
+          python -m pip install --force-reinstall dist/*.whl
+          python -m pip install "google-auth>=2,<3" "google-auth-oauthlib>=1.2,<2" "requests>=2,<3" "keyring>=25,<26"
       - name: Test installed imports outside the repository
         working-directory: ${{ runner.temp }}
         run: python -I -c "from google.auth.transport.requests import AuthorizedSession; from primus_gateway.google_sheets import SheetsTransport, create_mailbox, spreadsheet_id; print('Installed Sheets imports OK')"
+      - name: Check installed CLI outside the repository
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -I -m primus_gateway --version
+          python -I -m primus_gateway --diagnose
+      - name: Check installed token helper outside the repository
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          token_dir="$RUNNER_TEMP/gw-token-check"
+          mkdir -p "$token_dir"
+          chmod 700 "$token_dir"
+          python -I -m primus_gateway.tokens create --output "$token_dir/token-check.json" --scopes read
+          python -I -m primus_gateway.tokens check --tokens "$token_dir/token-check.json"
+          python -I -c "import os,stat; p=os.path.join(os.environ['RUNNER_TEMP'],'gw-token-check','token-check.json'); mode=stat.S_IMODE(os.stat(p).st_mode); assert os.name=='nt' or not mode & 0o077, oct(mode); print('Token file permissions OK', oct(mode))"
+      - name: Upgrade the installed wheel in place
+        shell: bash
+        run: |
+          python -m pip install --force-reinstall dist/*.whl
+          cd "$RUNNER_TEMP"
+          python -I -m primus_gateway --version
       - name: Test installed desktop imports
         working-directory: ${{ runner.temp }}
         run: python -I -c "import tkinter; from primus_gateway.desktop import main; print('Desktop imports OK')"
       - name: Windows Credential Locker disposable roundtrip
+        if: runner.os == 'Windows'
         working-directory: ${{ runner.temp }}
         run: |
           python -I -c "from primus_gateway.mcp_secrets import CredentialStore; s=CredentialStore(); u='https://example.test/mcp'; r=s.create('ci-test',u,'disposable-ci-token'); assert s.get('ci-test',u,r)=='disposable-ci-token'; s.delete('ci-test',u,r); print('Credential Locker roundtrip OK')"

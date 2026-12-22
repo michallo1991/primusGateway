@@ -13,6 +13,7 @@ import threading
 import time
 from collections import Counter
 
+from . import RELEASE
 from .core import ToolError, unique
 
 MAX_MESSAGE = 1_000_000
@@ -123,7 +124,7 @@ class MCPStdioClient(MCPTools):
             initialized = self._request("initialize", {
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": {},
-                "clientInfo": {"name": "Primus Gateway", "version": "0.1.0"},
+                "clientInfo": {"name": "Primus Gateway", "version": RELEASE},
             }, deadline=deadline)
             if not isinstance(initialized, dict) or initialized.get("protocolVersion") != PROTOCOL_VERSION:
                 raise RuntimeError("MCP server negotiated an unsupported protocol version")
