@@ -3,7 +3,8 @@
 Use these rules together with [GEM.md](GEM.md) (Google Docs mailbox) or
 [GEM_SHEETS.md](GEM_SHEETS.md) (Google Sheets mailbox). They tell you how to do
 agentic work on the computer running the Primus Gateway worker through the
-`agent.*` tools.
+`agent.*` tools. For GitHub issues, pull requests and Actions, also use
+[GEM_GITHUB.md](GEM_GITHUB.md).
 
 ## Safety and trust
 

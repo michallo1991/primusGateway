@@ -9,8 +9,9 @@ import sys
 
 from . import VERSION_LABEL, __version__, paths
 from .builtin_modules import (BUILTIN_MODULE_NAMES, CONFIGURABLE_BUILTIN_MODULES,
-                              AgentHarnessModule, GitModule, LegacyPluginModule,
-                              MCPModule, SillyTavernLiveModule, SillyTavernModule,
+                              AgentHarnessModule, GitModule, GitHubModule,
+                              LegacyPluginModule, MCPModule, SillyTavernLiveModule,
+                              SillyTavernModule, github_permissions,
                               harness_permissions, mcp_permissions)
 from .core import Gateway, Registry, encode
 from .diagnostics import diagnose, ready as installation_ready
@@ -260,6 +261,9 @@ def main():
     agent_config = module_configs.get("agent_harness")
     if isinstance(agent_config, dict):
         granted_permissions.update(harness_permissions(agent_config))
+    github_config = module_configs.get("github")
+    if isinstance(github_config, dict):
+        granted_permissions.update(github_permissions(github_config))
     manager = ModuleManager(registry, permissions=granted_permissions)
     if repo_root:
         git_config = {"repo": str(repo_root), "allow": list(args.allow)}
@@ -283,6 +287,10 @@ def main():
     manager.add(
         AgentHarnessModule(), agent_config if isinstance(agent_config, dict) else {},
         enabled="agent_harness" in module_configs and "agent_harness" not in disabled,
+        source="builtin")
+    manager.add(
+        GitHubModule(), github_config if isinstance(github_config, dict) else {},
+        enabled="github" in module_configs and "github" not in disabled,
         source="builtin")
     if args.plugin:
         available_plugins = discover_plugins()

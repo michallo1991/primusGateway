@@ -36,4 +36,6 @@ stop rather than pretending the operation succeeded.
 
 When the gateway exposes `agent.*` tools (the `agent_harness` module), also
 follow [GEM_AGENT.md](GEM_AGENT.md) for workspace inspection, edits,
-command jobs, verification and safety rules.
+command jobs, verification and safety rules. When it exposes `github.*` tools
+(the `github` module), also follow [GEM_GITHUB.md](GEM_GITHUB.md) for issues,
+pull requests and Actions workflows.

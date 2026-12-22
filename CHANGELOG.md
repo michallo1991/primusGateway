@@ -18,6 +18,15 @@ semantic versioning intent while remaining an alpha.
   and bounded output. Includes `AGENT_HARNESS.md` and `GEM_AGENT.md` workflow
   instructions for Gemini mailbox chats.
 - REST status mapping for agent harness caller errors and module error codes.
+- Built-in `github` module (`github.*`): issues (list/get/comments/create/
+  update/comment/close), pull requests (list/get/files/create/review) and
+  GitHub Actions (runs/run/jobs/job logs, failed-job or full rerun). Read-only
+  by default; write tools require per-repository `write: true` and a configured
+  OS-keyring credential reference. Bounded stdlib HTTP client, trusted-only log
+  redirects, stable error codes, REST status mapping, fake-API tests,
+  `GITHUB_MODULE.md` and `GEM_GITHUB.md`.
+- `primus-gateway-github-auth` / `primus_gateway.github.credentials` helper for
+  storing GitHub API tokens in the OS credential backend.
 
 ### Documentation
 - README, ARCHITECTURE and SECURITY documentation updated for modules, the
