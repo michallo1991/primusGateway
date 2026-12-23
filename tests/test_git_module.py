@@ -175,8 +175,13 @@ class GitModuleTest(unittest.TestCase):
         # Requests cannot supply a filesystem path as repository selector.
         tool_error(self, self.registry, "git.status", "repository_not_found",
                    repo="c:/not-an-alias")
-        tool_error(self, self.registry, "git.status", "invalid_arguments",
-                   repo=str(self.alpha))
+        # A real path is never an alias either; the code depends only on its length,
+        # which differs between platforms (temporary directories are long on Windows).
+        path = str(self.alpha)
+        tool_error(self, self.registry, "git.status",
+                   "invalid_arguments" if len(path) > 64 else "repository_not_found",
+                   repo=path)
+        tool_error(self, self.registry, "git.status", "invalid_arguments", repo="a" * 65)
         tool_error(self, self.registry, "git.status", "repository_not_found", repo="missing")
         tool_error(self, self.registry, "git.status", "invalid_arguments", repo=123)
 
