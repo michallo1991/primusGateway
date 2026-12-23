@@ -17,7 +17,17 @@ semantic versioning intent while remaining an alpha.
   with explicit permissions, path/command allowlists, secret filename blocks
   and bounded output. Includes `AGENT_HARNESS.md` and `GEM_AGENT.md` workflow
   instructions for Gemini mailbox chats.
+- Agent harness tasks: `agent.apply`, `agent.task_status` and `agent.tasks`.
+  One request applies an all-or-nothing multi-file change to an isolated Git
+  worktree and branch and runs operator-configured checks; `agent.read`,
+  `agent.list` and `agent.search` accept `task`.
 - REST status mapping for agent harness caller errors and module error codes.
+
+### Changed
+- The RPC request limit is 48,000 bytes (was 16,000) for every transport, equal
+  to what the Sheets mailbox already accepted.
+- The Sheets worker answers up to four queued requests per polling cycle from a
+  single verified read instead of one.
 
 ### Documentation
 - README, ARCHITECTURE and SECURITY documentation updated for modules, the

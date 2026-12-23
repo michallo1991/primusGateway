@@ -143,7 +143,7 @@ needs `write`.
 Send `Authorization: Bearer TOKEN`. `Idempotency-Key` (1–64 chars
 `A-Za-z0-9_-`) maps to journal request ID; replays return the stored response
 and the same key with a different body/credentials returns 409/conflict.
-Request bodies are capped at 16,000 characters; oversized bodies are rejected
+Request bodies are capped at 48,000 bytes; oversized bodies are rejected
 before the journal. Responses larger than 32,000 bytes are paged: the reply is
 `{"paged":{"request_id","part","parts","sha256","data"}}`; fetch parts 2..parts
 with the same token and read-scope tool `gateway.response_page` (MCP:
