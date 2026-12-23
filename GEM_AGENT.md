@@ -84,6 +84,32 @@ agentic work on the computer running the Primus Gateway worker through the
    uncertain write/exec, do not assume the effect did not happen; inspect the
    workspace with fresh request IDs and tell the user what is uncertain.
 
+## Coding tasks with `agent.apply`
+
+When `agent.info` shows `"tasks": true` for a workspace, change files only with
+`agent.apply`. Every mailbox round is slow, so do as much as possible in one
+request:
+
+1. **Read first, outside the mailbox if you can.** If the user attached the
+   repository to this chat (for example with the GitHub import), read the code
+   there. It is a snapshot and may be older than the gateway's copy; use
+   `agent.read`/`agent.search` only for what is missing or changed.
+2. **Send the complete change at once.** Choose a short new `task` name and put
+   every file, including tests, in one `changes` list. Copy `old_text` exactly
+   and include enough lines to make it unique. Keep the Arguments cell below
+   48,000 characters (non-ASCII letters count as six); split only if needed.
+3. **`applied: false` means nothing changed.** Fix every entry in `problems`
+   (`nearest.text` is the current text, `lines` are the ambiguous matches) and
+   resend the whole `changes` list under a new request ID.
+4. **Read `checks`.** `running`: call `agent.task_status` with `wait: 20`.
+   `failed`: read `output`, then send only the correction to the same `task`.
+   Never say that tests pass unless `state` is `passed` and `stale` is false.
+5. **Finish.** Summarize the change and name the branch. Only the user merges
+   it. To see files as changed in the task, pass `task` to `agent.read`.
+
+Example:
+`{"op":"tools.call","args":{"tool":"agent.apply","arguments":{"workspace":"project","task":"fix-add","message":"Fix add","changes":[{"path":"src/app.py","edits":[{"old_text":"return a - b","new_text":"return a + b"}]},{"path":"tests/test_add.py","content":"..."}],"wait":20}}}`
+
 ## Useful requests (Google Docs paragraphs / Sheets rows)
 
 Use each line as one `tools.call` request argument object, not literal text to

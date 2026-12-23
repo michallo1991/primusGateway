@@ -157,7 +157,8 @@ class JobManager:
             _, job_id = finished.pop(0)
             self._jobs.pop(job_id, None)
 
-    def _snapshot_locked(self, job, *, include_output=False, offset=0, limit=4000):
+    def _snapshot_locked(self, job, *, include_output=False, offset=0, limit=4000,
+                         tail=None):
         result = {
             "job_id": job["job_id"],
             "workspace": job["workspace"],
@@ -171,6 +172,8 @@ class JobManager:
         }
         if include_output:
             text = bytes(job["output"]).decode("utf-8", "replace")
+            if tail is not None:
+                offset, limit = max(0, len(text) - tail), tail
             chunk = text[offset:offset + limit]
             following = offset + len(chunk)
             if job["status"] == "running":
@@ -207,6 +210,13 @@ class JobManager:
                     break
                 with self._lock:
                     job["output_total"] += len(chunk)
+                    if job["tail"]:
+                        # Test runners print the verdict last: keep the end instead.
+                        job["output"].extend(chunk)
+                        if len(job["output"]) > max_output:
+                            del job["output"][:-max_output]
+                            job["output_truncated"] = True
+                        continue
                     room = max_output - len(job["output"])
                     if room > 0:
                         job["output"].extend(chunk[:room])
@@ -244,7 +254,9 @@ class JobManager:
 
     # -- public API ------------------------------------------------------
 
-    def start(self, workspace, argv, cwd, *, timeout, max_output):
+    def start(self, workspace, argv, cwd, *, timeout, max_output, env=None, tail=False):
+        """Start one job. ``env`` adds operator variables; ``tail`` keeps the last output."""
+        extra_env = env
         if not isinstance(argv, (list, tuple)) or not argv:
             raise ToolError("invalid_arguments")
         if type(timeout) is not int or timeout < 1:
@@ -258,6 +270,7 @@ class JobManager:
             if len(self._jobs) >= self.max_jobs:
                 raise ToolError("job_limit_reached")
         env = _safe_env()
+        env.update(extra_env or {})
         executable = _resolve_executable(argv[0], env)
         if executable is None:
             raise ToolError("command_not_found")
@@ -292,6 +305,7 @@ class JobManager:
             "output": bytearray(),
             "output_total": 0,
             "output_truncated": False,
+            "tail": tail,
             "cancel_requested": False,
             "proc": proc,
             "reader": None,
@@ -345,12 +359,12 @@ class JobManager:
                 return
             time.sleep(0.03)
 
-    def status(self, job_id, *, offset=0, limit=JOB_OUTPUT_DEFAULT):
+    def status(self, job_id, *, offset=0, limit=JOB_OUTPUT_DEFAULT, tail=None):
         self._validate_job_id(job_id)
         job = self._get(job_id)
         with self._lock:
             return self._snapshot_locked(job, include_output=True,
-                                         offset=offset, limit=limit)
+                                         offset=offset, limit=limit, tail=tail)
 
     def list(self, *, workspace=None, limit=20):
         with self._lock:

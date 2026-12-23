@@ -88,6 +88,14 @@ ERROR_STATUS = {
     "command_not_found": 422,
     "job_limit_reached": 422,
     "harness_closed": 503,
+    "task_not_found": 404,
+    "check_not_found": 404,
+    "tasks_not_enabled": 403,
+    "task_required": 403,
+    "task_conflict": 409,
+    "task_worktree_missing": 409,
+    "task_limit_reached": 422,
+    "task_base_unavailable": 422,
 }
 
 

@@ -227,6 +227,9 @@ explicitly configured workspaces and run operator-allowed command jobs on the
 gateway computer. It offers `agent.info`, `agent.list`, `agent.read`,
 `agent.search`, `agent.write`, `agent.edit`, `agent.exec` plus in-memory
 background job tools (`agent.jobs`, `agent.job_status`, `agent.job_cancel`).
+With `tasks` configured, `agent.apply` sends a whole multi-file change in one
+request: it is committed to an isolated Git worktree and branch, your named
+checks run there, and your checkout stays untouched until you merge.
 Reads are read-only; writes and commands are `writes_local` and require
 operator-configured paths, patterns, command allowlists and/or an explicit
 shell prefix. The module is not a sandbox and is activated only explicitly:

@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from primus_gateway.core import Gateway, Registry, ToolError, encode
+from primus_gateway.core import MAX_REQUEST, Gateway, Registry, ToolError, encode
 from primus_gateway.git_plugin import GitPlugin
 from primus_gateway.google_docs import poll, document_id
 from primus_gateway.google_auth import get_credentials, _save_token
@@ -174,7 +174,7 @@ class CoreTest(unittest.TestCase):
 
     def test_invalid_input_is_bounded(self):
         self.assertEqual(self.gateway.handle(None, "{}"), {"error": "invalid_request"})
-        self.assertEqual(self.gateway.handle("large", " " * 16001), {"error": "request_too_large"})
+        self.assertEqual(self.gateway.handle("large", " " * (MAX_REQUEST + 1)), {"error": "request_too_large"})
         self.assertEqual(self.gateway.responses("nothing", limit=0), [])
 
     def test_durable_journal(self):

@@ -22,6 +22,7 @@ MAX_RESPONSE = 1_000_000
 MAX_ROWS = 4000
 MAX_REQUEST = 48000
 IDLE_AUDIT_SECONDS = 30
+MAX_BATCH = 4
 
 
 def spreadsheet_id(value):
@@ -346,7 +347,7 @@ class SheetsTransport:
         return written
 
     def poll(self, gateway, *, limit=1):
-        if type(limit) is not int or not 1 <= limit <= 4:
+        if type(limit) is not int or not 1 <= limit <= MAX_BATCH:
             raise ValueError("invalid poll limit")
         started = time.monotonic()
         self._read_calls = self._read_bytes = 0
@@ -399,12 +400,15 @@ class SheetsTransport:
               schedule=None, adaptive=False, on_idle=None):
         """Poll the Sheets mailbox until stopped or reloaded.
 
+        One cycle answers up to ``MAX_BATCH`` queued requests from a single
+        verified read, so a model that queues several rows does not wait for a
+        polling interval per row. Each answer is written as soon as it is ready.
         ``adaptive`` keeps the fixed 3 s interval as the default. The optional
         ``on_idle`` callback runs after an idle poll, so a caller can mirror
         large completed responses without delaying the mailbox write.
         """
         return serve_loop(
-            lambda: self.poll(gateway),
+            lambda: self.poll(gateway, limit=MAX_BATCH),
             once=once, stop=stop, reload=reload, log=log or self.report,
             schedule=schedule or PollSchedule(adaptive=adaptive),
             stats=lambda: self.last_stats, on_idle=on_idle,
