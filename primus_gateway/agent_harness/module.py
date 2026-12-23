@@ -11,13 +11,15 @@ from __future__ import annotations
 
 from .jobs import (DEFAULT_MAX_JOBS, EXEC_OUTPUT_LIMIT, JOB_ID, JOB_OUTPUT_DEFAULT,
                    JOB_OUTPUT_MAX, MAX_JOBS, MAX_WAIT_SECONDS, JobManager)
+from .tasks import (CHECK_NAME, MAX_CHANGES, MAX_CHECK_TIMEOUT, MAX_CHECKS, MAX_EDITS,
+                    TASK_NAME, CheckRuns, TaskManager)
 from .workspace import (MAX_OUTPUT_BYTES, MAX_PATH_CHARS, MAX_TIMEOUT, MAX_WRITE_BYTES,
                         WORKSPACE_NAME, Workspace)
 from ..core import ToolError
 from ..modules import Module, ModuleError
 
 MODULE_NAME = "agent_harness"
-MODULE_VERSION = "1"
+MODULE_VERSION = "2"
 
 READ_PERMISSION = "workspace.read"
 WRITE_PERMISSION = "workspace.write"
@@ -50,6 +52,42 @@ _WORKSPACE_REF = {
         },
         "timeout": {"type": "integer", "minimum": 1, "maximum": MAX_TIMEOUT},
         "max_output": {"type": "integer", "minimum": 1024, "maximum": MAX_OUTPUT_BYTES},
+        "tasks": {
+            "type": "object",
+            "properties": {
+                "worktrees": {"type": "string", "minLength": 1, "maxLength": 4096},
+                "base": {"type": "string", "minLength": 1, "maxLength": 200},
+                "checks": {
+                    "type": "object",
+                    "maxProperties": MAX_CHECKS,
+                    "patternProperties": {
+                        "^" + CHECK_NAME + r"\Z": {
+                            "type": "object",
+                            "properties": {
+                                "argv": {
+                                    "type": "array",
+                                    "items": {"type": "string", "minLength": 1,
+                                              "maxLength": 4096},
+                                    "minItems": 1, "maxItems": 128,
+                                },
+                                "timeout": {"type": "integer", "minimum": 1,
+                                            "maximum": MAX_CHECK_TIMEOUT},
+                                "env": {
+                                    "type": "object", "maxProperties": 32,
+                                    "additionalProperties": {"type": "string",
+                                                             "maxLength": 4096},
+                                },
+                            },
+                            "required": ["argv"],
+                            "additionalProperties": False,
+                        },
+                    },
+                    "additionalProperties": False,
+                },
+            },
+            "required": ["worktrees"],
+            "additionalProperties": False,
+        },
     },
     "required": ["root"],
     "additionalProperties": False,
@@ -81,7 +119,9 @@ def harness_permissions(config):
     values = list(workspaces.values()) if isinstance(workspaces, dict) else []
     if any(isinstance(item, dict) and item.get("write") for item in values):
         permissions.append(WRITE_PERMISSION)
-    if any(isinstance(item, dict) and (item.get("commands") or item.get("shell"))
+    if any(isinstance(item, dict) and (
+            item.get("commands") or item.get("shell")
+            or (isinstance(item.get("tasks"), dict) and item["tasks"].get("checks")))
            for item in values):
         permissions.append(EXEC_PERMISSION)
     return tuple(permissions)
@@ -106,9 +146,13 @@ class AgentHarness:
             self.workspaces[alias] = Workspace(alias, raw, home=home)
         self.max_jobs = max_jobs
         self.jobs = JobManager(max_jobs=max_jobs)
+        self.runs = CheckRuns(self.jobs)
+        self.tasks = {alias: TaskManager(workspace, self.runs)
+                      for alias, workspace in self.workspaces.items()
+                      if workspace.tasks is not None}
 
     def close(self):
-        self.jobs.close()
+        self.runs.close()  # also closes the job manager
 
     # -- helpers ---------------------------------------------------------
 
@@ -119,6 +163,38 @@ class AgentHarness:
         if workspace is None:
             raise ToolError("workspace_not_found")
         return workspace
+
+    def _tasks_for(self, alias):
+        self._workspace(alias)
+        if alias not in self.tasks:
+            raise ToolError("tasks_not_enabled")
+        return self.tasks[alias]
+
+    def _readable(self, arguments):
+        """The configured root, or the worktree of the requested task."""
+        if "task" in arguments:
+            return self._tasks_for(arguments["workspace"]).find(arguments["task"])[0]
+        return self._workspace(arguments["workspace"])
+
+    def _direct(self, arguments):
+        workspace = self._workspace(arguments["workspace"])
+        if workspace.tasks is not None:
+            raise ToolError("task_required")  # changes go through agent.apply
+        return workspace
+
+    def _apply(self, arguments):
+        return self._tasks_for(arguments["workspace"]).apply(
+            arguments["task"], arguments["changes"], checks=arguments.get("checks"),
+            message=arguments.get("message"), wait=arguments.get("wait", 10))
+
+    def _task_status(self, arguments):
+        return self._tasks_for(arguments["workspace"]).status(
+            arguments["task"], offset=arguments.get("offset", 0),
+            limit=arguments.get("limit", 8000), wait=arguments.get("wait", 0))
+
+    def _task_list(self, arguments):
+        return {"workspace": arguments["workspace"],
+                "tasks": self._tasks_for(arguments["workspace"]).names()}
 
     def _info(self, arguments):
         return {
@@ -131,7 +207,7 @@ class AgentHarness:
         }
 
     def _list(self, arguments):
-        workspace = self._workspace(arguments["workspace"])
+        workspace = self._readable(arguments)
         return workspace.list_entries(
             arguments.get("path", ""),
             recursive=arguments.get("recursive", False),
@@ -140,7 +216,7 @@ class AgentHarness:
         )
 
     def _read(self, arguments):
-        workspace = self._workspace(arguments["workspace"])
+        workspace = self._readable(arguments)
         return workspace.read_text(
             arguments["path"],
             offset=arguments.get("offset", 0),
@@ -148,7 +224,7 @@ class AgentHarness:
         )
 
     def _search(self, arguments):
-        workspace = self._workspace(arguments["workspace"])
+        workspace = self._readable(arguments)
         return workspace.search(
             arguments["query"],
             path=arguments.get("path", ""),
@@ -158,7 +234,7 @@ class AgentHarness:
         )
 
     def _write(self, arguments):
-        workspace = self._workspace(arguments["workspace"])
+        workspace = self._direct(arguments)
         return workspace.write_text(
             arguments["path"], arguments["content"],
             overwrite=arguments.get("overwrite", False),
@@ -166,7 +242,7 @@ class AgentHarness:
         )
 
     def _edit(self, arguments):
-        workspace = self._workspace(arguments["workspace"])
+        workspace = self._direct(arguments)
         return workspace.edit_text(
             arguments["path"], arguments["old_text"], arguments["new_text"],
             replace_all=arguments.get("replace_all", False),
@@ -251,6 +327,10 @@ class AgentHarness:
         required_path = {"type": "string", "minLength": 1, "maxLength": MAX_PATH_CHARS}
         sha256 = {"type": "string", "pattern": r"^[0-9a-f]{64}\Z"}
         job_id = {"type": "string", "pattern": r"^j[0-9a-f]{32}\Z"}
+        task = {"type": "string", "minLength": 1, "maxLength": 40,
+                "pattern": "^" + TASK_NAME + r"\Z"}
+        # Only offered when some workspace has tasks; other schemas stay unchanged.
+        in_task = {"task": task} if self.tasks else {}
 
         def schema(properties, required=()):
             return {
@@ -280,6 +360,7 @@ class AgentHarness:
                  "non-recursive or recursive pagination."),
                 schema({
                     "workspace": workspace_arg,
+                    **in_task,
                     "path": relative_path,
                     "recursive": {"type": "boolean"},
                     "offset": {"type": "integer", "minimum": 0, "maximum": 100000},
@@ -297,6 +378,7 @@ class AgentHarness:
                  "blocked secret paths are rejected."),
                 schema({
                     "workspace": workspace_arg,
+                    **in_task,
                     "path": required_path,
                     "offset": {"type": "integer", "minimum": 0, "maximum": 2000000},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 8000},
@@ -313,6 +395,7 @@ class AgentHarness:
                 schema({
                     "workspace": workspace_arg,
                     "query": {"type": "string", "minLength": 1, "maxLength": 200},
+                    **in_task,
                     "path": relative_path,
                     "case_sensitive": {"type": "boolean"},
                     "offset": {"type": "integer", "minimum": 0, "maximum": 10000},
@@ -419,18 +502,90 @@ class AgentHarness:
                 schema({"job_id": job_id}, ("job_id",)),
                 False,
             ),
+            (
+                "agent.apply",
+                self._apply,
+                ("Apply one multi-file change to an isolated task branch, then run the "
+                 "configured checks. All or nothing: on applied=false nothing changed; fix "
+                 "every entry in problems (nearest shows the current text) and resend. Each "
+                 "change has path and exactly one of edits, content or delete=true. A new "
+                 "task name starts from the base commit; reuse the name to continue. checks "
+                 "defaults to all, [] skips; changes=[] only runs them. Poll "
+                 "agent.task_status."),
+                schema({
+                    "workspace": workspace_arg,
+                    "task": task,
+                    "changes": {
+                        "type": "array", "maxItems": MAX_CHANGES,
+                        "items": schema({
+                            "path": required_path,
+                            "edits": {
+                                "type": "array", "minItems": 1, "maxItems": MAX_EDITS,
+                                "items": schema({
+                                    "old_text": {"type": "string", "minLength": 1,
+                                                 "maxLength": 40000},
+                                    "new_text": {"type": "string", "maxLength": 40000},
+                                    "replace_all": {"type": "boolean"},
+                                }, ("old_text", "new_text")),
+                            },
+                            "content": {"type": "string", "maxLength": MAX_WRITE_BYTES},
+                            "delete": {"type": "boolean"},
+                            "overwrite": {"type": "boolean"},
+                            "expected_sha256": sha256,
+                        }, ("path",)),
+                    },
+                    "checks": {
+                        "type": "array", "maxItems": MAX_CHECKS, "uniqueItems": True,
+                        "items": {"type": "string", "pattern": "^" + CHECK_NAME + r"\Z"},
+                    },
+                    "message": {"type": "string", "minLength": 1, "maxLength": 1000,
+                                "pattern": r"^[^\x00]*\S[^\x00]*\Z"},
+                    "wait": {"type": "integer", "minimum": 0, "maximum": MAX_WAIT_SECONDS},
+                }, ("workspace", "task", "changes")),
+                False,
+            ),
+            (
+                "agent.task_status",
+                self._task_status,
+                ("Show one task: changed files, unified diff against its base commit (paged "
+                 "with offset/limit and next) and the latest check results with the end of "
+                 "their output. Use wait (0-20 seconds) to let running checks finish. "
+                 "checks.stale means they ran for an older commit; uncommitted lists tracked "
+                 "files changed outside agent.apply."),
+                schema({
+                    "workspace": workspace_arg,
+                    "task": task,
+                    "offset": {"type": "integer", "minimum": 0, "maximum": 1000000},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 8000},
+                    "wait": {"type": "integer", "minimum": 0, "maximum": MAX_WAIT_SECONDS},
+                }, ("workspace", "task")),
+                True,
+            ),
+            (
+                "agent.tasks",
+                self._task_list,
+                ("List existing agent tasks of a workspace, most recently changed first. "
+                 "Only the operator merges or removes tasks, locally with Git."),
+                schema({"workspace": workspace_arg}, ("workspace",)),
+                True,
+            ),
         ]
 
     def register(self, registry):
         writable = any(workspace.writable for workspace in self.workspaces.values())
         executable = any(workspace.executable for workspace in self.workspaces.values())
         write_tools = frozenset(("agent.write", "agent.edit"))
-        exec_tools = frozenset(("agent.exec", "agent.job_status", "agent.jobs",
-                                "agent.job_cancel"))
+        job_tools = frozenset(("agent.job_status", "agent.jobs", "agent.job_cancel"))
+        task_tools = frozenset(("agent.apply", "agent.task_status", "agent.tasks"))
+        checks = any(manager.config.checks for manager in self.tasks.values())
         for name, handler, description, schema, read_only in self.definitions():
             if name in write_tools and not writable:
                 continue
-            if name in exec_tools and not executable:
+            if name == "agent.exec" and not executable:
+                continue
+            if name in job_tools and not (executable or checks):
+                continue
+            if name in task_tools and not self.tasks:
                 continue
             registry.add(
                 name, handler, description, schema,

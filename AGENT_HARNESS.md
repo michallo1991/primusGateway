@@ -149,6 +149,66 @@ never include configuration contents. Patterns use forward slashes and are
 matched against workspace-relative POSIX paths. On Windows matching is
 case-insensitive.
 
+### Isolated tasks (`tasks`)
+
+With `tasks`, the model changes code only on its own branch in a separate Git
+worktree, and one request carries a whole change plus its verification. This is
+the recommended setup for coding through a slow mailbox:
+
+```json
+{
+  "workspaces": {
+    "project": {
+      "root": "C:\\Projects\\Example",
+      "read": ["*"],
+      "write": ["src/*", "tests/*", "docs/*"],
+      "tasks": {
+        "worktrees": "C:\\Private\\agent-worktrees",
+        "base": "main",
+        "checks": {
+          "tests": {"argv": ["C:\\Projects\\Example\\.venv\\Scripts\\python.exe", "-m", "pytest", "-q"],
+                    "timeout": 600, "env": {"PYTHONPATH": "src"}}
+        }
+      }
+    }
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `worktrees` | Required absolute directory outside `root` (and not containing it or the home directory). Created on first use; task files live in `<worktrees>/<alias>/<task>`. |
+| `base` | Revision a new task starts from; default `HEAD` of the checkout at that moment. Uncommitted changes in the checkout are not included. |
+| `checks` | Up to 8 named commands, run in order in the worktree after each `agent.apply`. `argv` is required, `timeout` is 1-1800 s (default: workspace `timeout`), `env` adds variables. The model selects names only; it cannot change a command. |
+
+`root` must be the root of a Git checkout and `write` must be non-empty. The
+model never writes to that checkout: `write` then applies to tasks only, and
+`agent.write`/`agent.edit` return `task_required`. (`commands`/`shell`, if you
+configure them, still run in the checkout; leave them out for a task-only
+workspace.) `checks` need `process.exec`.
+
+- Branches are named `primus-agent/<task>`. Each successful `agent.apply` with
+  changes is one commit by "Primus Agent"; at most 20 tasks per workspace.
+- The gateway never fetches, pushes, merges or deletes a task, and never reuses
+  a branch it did not create. Repository hooks and system/global Git
+  configuration are not used, so for example Git LFS files stay pointers.
+- **Checks run code the model has just written**, with your OS permissions. The
+  worktree isolates changes, not processes.
+- A worktree holds tracked files only: no `.venv`, `node_modules` or `.env`. Use
+  an absolute interpreter path. If the project is installed in editable mode,
+  that environment may import the original checkout instead of the worktree;
+  point `PYTHONPATH` at the worktree's source directory as above.
+- Check results live in memory and are lost on restart; commits are not.
+
+Review and finish a task locally:
+
+```powershell
+git diff main...primus-agent/fix-login
+git merge --squash primus-agent/fix-login
+git worktree remove C:\Private\agent-worktrees\project\fix-login
+git branch -D primus-agent/fix-login
+```
+
 ### Path policy and always-blocked files
 
 Every request path must be strict relative (no absolute paths, drive letters,
@@ -221,14 +281,17 @@ paths, tracebacks or secrets.
 | Operation | Mode | Purpose / important arguments |
 | --- | --- | --- |
 | `agent.info` | read-only | List workspace aliases, descriptions, `read`/`write`/`exec`/`shell` capability flags, allowed `argv[0]` command tokens (plain names or configured absolute executable paths; pass them verbatim), timeout and output cap, plus `max_jobs` and `job_storage: "memory_only"`. Never returns workspace roots or read/write/exclude patterns. |
-| `agent.list` | read-only | List entries under a workspace path. Args: `workspace`, optional `path` (`""` root), `recursive` (default false), `offset` (0–100000), `limit` (1–200, default 50). Returns `entries` (`path`, `type: file/dir`, `size` for files), `next`, `truncated`. Skips blocked/excluded entries, symlinks and unreadable paths; caps scanning at 10,000 entries. |
+| `agent.list` | read-only | List entries under a workspace path. Args: `workspace`, optional `task` (read that task's worktree; also in `agent.read` and `agent.search`), `path` (`""` root), `recursive` (default false), `offset` (0–100000), `limit` (1–200, default 50). Returns `entries` (`path`, `type: file/dir`, `size` for files), `next`, `truncated`. Skips blocked/excluded entries, symlinks and unreadable paths; caps scanning at 10,000 entries. |
 | `agent.read` | read-only | Read UTF-8 text in pages. Args: `workspace`, `path`, optional `offset` (chars, 0–2,000,000), `limit` (1–8000, default 4000). Returns `size`, full-file `sha256`, `text`, `next` char offset and `truncated`. Rejects files over 2,000,000 bytes, NUL/binary/non-UTF-8 files (`not_text`). |
 | `agent.search` | read-only | Case-insensitive substring search, or `case_sensitive: true`. Args: `workspace`, `query` (1–200 chars after trim), optional `path` file/dir, `case_sensitive`, `offset` (0–10000), `limit` (1–50, default 8). Scans at most 500 files, 20 MB and 250 kB per file; returns `{path,line,text}` matches (line 1-based, excerpt ≤200 chars), `next`, `truncated`, `scanned_files`, `skipped_files`. |
-| `agent.write` | writes-local | Create/overwrite a UTF-8 text file. Args: `workspace`, `path`, `content` (≤200,000 schema chars; request envelope caps real calls), optional `overwrite` (default false), `expected_sha256`. New file creates parents and needs no flag. Existing file requires `overwrite: true` or matching `expected_sha256`; missing `expected_sha256` on a new path is `file_not_found`. Returns `bytes`, `sha256`, `created`. Atomic replace in the target directory. |
+| `agent.write` | writes-local | Create/overwrite a UTF-8 text file. Args: `workspace`, `path`, `content` (≤200,000 schema chars; a whole request is limited to 48,000 bytes), optional `overwrite` (default false), `expected_sha256`. New file creates parents and needs no flag. Existing file requires `overwrite: true` or matching `expected_sha256`; missing `expected_sha256` on a new path is `file_not_found`. Returns `bytes`, `sha256`, `created`. Atomic replace in the target directory. |
 | `agent.edit` | writes-local | Exact text replacement. Args: `workspace`, `path`, `old_text` (non-empty), `new_text`, optional `replace_all` (default false), `expected_sha256`. Requires exactly one match unless `replace_all`; otherwise `edit_no_match` / `edit_not_unique`. Files up to 1,000,000 bytes; returns `replacements`, `bytes`, `sha256`, `changed`. |
 | `agent.exec` | writes-local / process | Start a command job. Args: `workspace`, exactly one of `argv` (array) or `command` (string), optional `cwd`, `timeout` (≤ workspace timeout), `wait` (0–20 s, default 5). Waits up to `wait`, returns `job_id`, `status` (`running`/`exited`/`timeout`/`cancelled`), `exit_code`, first output page (`output`, `offset`, `next`, `output_truncated`, `output_bytes`) and effective `timeout`. |
 | `agent.job_status` | read-only | Read a job's status and output page. Args: `job_id` (`j` + 32 lowercase hex), optional `offset` (char offset, 0–10,000,000), `limit` (1–8000, default 4000). Returns job metadata plus `output`, `offset`, `next`. For a running job `next` is always an integer to poll from (even at current output end); for a finished job `next` is `null` when all stored output was returned. |
 | `agent.jobs` | read-only | List retained in-memory jobs for this process, newest first. Args: optional `workspace` filter, `limit` (1–50, default 20). Returns metadata (no output) and `total` matching jobs. |
+| `agent.apply` | writes-local / process | Only with `tasks`. Apply one multi-file change to a task, commit it and start checks. Args: `workspace`, `task` (`[a-z][a-z0-9-]*`, max 40), `changes` (0-40), optional `checks` (names; default all, `[]` none), `message`, `wait` (0-20 s, default 10). A change has `path` and exactly one of `edits` (`old_text`/`new_text`/`replace_all`, applied in order), `content` (existing files also need `overwrite` or `expected_sha256`) or `delete: true`; optional `expected_sha256`. All or nothing: `applied: false` lists every entry in `problems`, with the closest current text in `nearest`. Otherwise returns `files`, `diff` of this change (first 4000 chars), `checks` and `uncommitted`. |
+| `agent.task_status` | read-only | Only with `tasks`. Args: `workspace`, `task`, `offset`, `limit` (max 8000), `wait` (0-20 s, default 0). Returns the whole diff against the base in pages, changed files, and `checks`: `state` (`not_run`/`running`/`passed`/`failed`/`cancelled`), `stale` and per-check `status`, `exit_code` and end of `output`. |
+| `agent.tasks` | read-only | Only with `tasks`. List tasks of a `workspace` with branch and head. |
 | `agent.job_cancel` | writes-local | Terminate a running job's process tree. Args: `job_id`. Returns the resulting metadata; an already finished job is returned unchanged. |
 
 ### Error codes
@@ -239,7 +302,11 @@ Stable tool-level codes include: `workspace_not_found`, `path_denied`,
 `edit_no_match`, `edit_not_unique`, `command_not_allowed`,
 `shell_not_allowed`, `command_not_found`, `job_start_failed`,
 `job_not_found`, `job_limit_reached`, `harness_closed`, `write_failed`,
-`read_failed`, and the gateway's `invalid_arguments`, `tool_unavailable`,
+`read_failed`, `task_required`, `tasks_not_enabled`, `task_not_found`,
+`task_conflict` (the branch, worktree or directory is not the gateway's),
+`task_worktree_missing` (the next `agent.apply` recreates it),
+`task_limit_reached`, `task_base_unavailable`, `check_not_found`,
+`git_unavailable`, `git_failed`, and the gateway's `invalid_arguments`, `tool_unavailable`,
 `approval_required`, `approval_denied`, `outcome_unknown`. REST maps these
 caller/request outcomes to 403/404/409/422 instead of HTTP 500; MCP exposes the
 same `agent_*`/`agent.*` tools with `readOnlyHint` matching the table above.

@@ -8,6 +8,7 @@ with the gateway user's OS permissions.
 """
 from __future__ import annotations
 
+import copy
 import fnmatch
 import hashlib
 from itertools import islice
@@ -40,7 +41,7 @@ MAX_LIST_ENTRIES = 10_000
 DEFAULT_READ = ("*",)
 WORKSPACE_KEYS = frozenset({
     "root", "description", "read", "write", "exclude", "commands",
-    "shell", "timeout", "max_output",
+    "shell", "timeout", "max_output", "tasks",
 })
 
 # Always excluded, even if a broad allow pattern would otherwise match.
@@ -159,12 +160,27 @@ class Workspace:
                 or not 1024 <= max_output <= MAX_OUTPUT_BYTES):
             raise ValueError("invalid workspace max_output")
         self.max_output = max_output
+        self.tasks = None
+        if "tasks" in raw:
+            from .tasks import TaskConfig
+            if not self.write_patterns:
+                raise ValueError("workspace tasks require write patterns")
+            self.tasks = TaskConfig(raw["tasks"], self.root, default_timeout=timeout,
+                                    home=user_home)
+
+    def at(self, root):
+        """The same path policy applied to a task worktree of this workspace."""
+        clone = copy.copy(self)
+        clone.root = Path(root).resolve(strict=True)
+        clone.tasks = None
+        return clone
 
     # -- public metadata -------------------------------------------------
 
     @property
     def writable(self):
-        return bool(self.write_patterns)
+        """Whether agent.write/agent.edit may change the configured root itself."""
+        return bool(self.write_patterns) and self.tasks is None
 
     @property
     def executable(self):
@@ -190,6 +206,8 @@ class Workspace:
             "commands": self.public_commands(),
             "timeout": self.timeout,
             "max_output": self.max_output,
+            "tasks": self.tasks is not None,
+            "checks": list(self.tasks.checks) if self.tasks is not None else [],
         }
 
     # -- path and pattern policy ----------------------------------------

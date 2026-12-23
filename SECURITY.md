@@ -118,6 +118,9 @@ provider.
   or URLs. Command-line arguments can be visible to other local processes.
 - Treat modules, plugins and MCP servers as local code: install/configure only
   reviewed packages, binaries and commands.
+- Prefer `agent_harness` workspaces with `tasks`: changes stay on a separate
+  branch and worktree until you review and merge them. Configured checks still
+  execute model-written code with your OS permissions.
 - Keep `agent_harness` configuration outside every exposed workspace, choose
   narrow workspace roots/patterns and minimal command allowlists, and grant
   `process.exec` only when command execution is intended. A configured shell or
