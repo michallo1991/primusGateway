@@ -45,6 +45,17 @@ Options: `--extras minimal|docs|auth|all` (default `all`),
 Both scripts create `.venv` next to the repository, install the package in
 editable mode, and run `python -m primus_gateway --diagnose`.
 
+## Install from PyPI
+
+```bash
+python -m venv .venv
+.venv/bin/python -m pip install primus-gateway          # Windows: .venv\Scripts\python.exe
+.venv/bin/python -m pip install "primus-gateway[all]"   # with Google and keyring extras
+```
+
+Until a stable release exists pip installs the newest alpha automatically; once
+one exists, add `--pre` to get alphas and betas. Then run `primus-gateway-setup`.
+
 ## Manual installation
 
 ### Windows (PowerShell)

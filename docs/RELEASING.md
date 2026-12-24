@@ -67,8 +67,11 @@ After that, pushing a `v*` tag runs tests, builds, publishes the GitHub
 prerelease and (after environment approval) uploads to PyPI. A version can be
 uploaded to PyPI only once and can never be replaced; yanking is the only
 remedy, so publish only from a tag whose GitHub Release you already verified.
-Versions such as `0.6.0a3` are pre-releases: `pip install primus-gateway`
-ignores them, and users install with `pip install --pre primus-gateway`.
+Versions such as `0.6.0a3` are pre-releases. While PyPI holds no stable
+version, `pip install primus-gateway` falls back to the newest pre-release
+(verified with 0.6.0a3). Once a stable version exists, plain `pip install`
+selects only stable versions and users need `pip install --pre primus-gateway`
+to get an alpha or beta.
 To publish a tag that already exists, run the workflow manually
 (*workflow_dispatch*) with that tag.
 

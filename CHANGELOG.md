@@ -35,7 +35,8 @@ semantic versioning intent while remaining an alpha.
 
 ## 0.6.0-alpha.3 (`0.6.0a3`) — 2026-12-19
 
-First release intended for PyPI (`pip install --pre primus-gateway`).
+First release published to PyPI (`pip install primus-gateway`; add `--pre`
+once a stable version exists).
 
 ### Security
 - REST: a token passed in the `/mcp/t/<token>` URL form is masked
