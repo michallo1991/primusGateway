@@ -22,7 +22,7 @@ does not import campaign code or data from other repositories.
 | `core.py` | RPC envelope validation, durable journal/idempotency, tool registry, bounded JSON Schema validation, batching and paging |
 | `rest.py` | Loopback HTTP REST adapter with Bearer token scopes, `Idempotency-Key`, OpenAPI generation and response paging |
 | `google_docs.py` / `google_sheets.py` / `google_auth.py` | Trusted Google mailbox transports, OAuth/service-account authentication, revision-aware writes |
-| `archive.py` / `readback.py` | Explicit Docs archiving and verified Docs readback for large Sheets responses |
+| `archive.py` / `readback.py` | Explicit Docs/Sheets archiving and verified Docs readback for large Sheets responses |
 | `git_plugin.py` | Read-only committed-HEAD Git tools with path allowlists and secret-file exclusion |
 | `st_headless.py` | Read-only SillyTavern cards/lorebooks/personas and opt-in append-only chat storage |
 | `mcp.py` / `mcp_http.py` / `mcp_config.py` / `mcp_server.py` | MCP clients (stdio and Streamable HTTP), server implementation and configuration |

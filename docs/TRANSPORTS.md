@@ -101,6 +101,9 @@ Useful options:
 - `--readback` — mirror responses larger than 12,000 characters into a fresh
   private Docs document, verify the full payload by reading it back, and cache
   only the document link in SQLite. Creation is best-effort between polls.
+- `--archive-sheets` — when the mailbox holds more than 200 rows or 60,000
+  characters and is idle, move old answered pairs to the local `archive` table
+  and delete them from both tabs in one atomic update. The 10 newest pairs stay.
 - `--compact-sheets` — use larger Unicode response cells (experimental).
 - `--idle-fast-sheets` — legacy idle-only polling that skips historical
   result cells while idle (full audits still occur).
@@ -113,8 +116,15 @@ Useful options:
 `0.5.4+` uses incremental polling by default: full validation at startup and on
 the first poll after each 30-second audit interval, metadata/ID/hash checks in
 between, and a full read after any uncertainty. `snapshot()` still validates
-the full payload. There is no automatic Sheets rotation; reserve row space or
-rotate to a fresh sheet for a new configuration/permission set.
+the full payload.
+
+Sheets rotation is opt-in (`--archive-sheets`); without it, reserve row space or
+rotate to a fresh sheet. Only pairs with a completed receipt in the local journal
+are removed, so appending an archived ID again replays its receipt without
+running the tool. The model can no longer read archived responses from the
+sheet. Do not sort or delete mailbox rows by hand while the worker runs. Receipts
+belong to one configuration: rotate to a fresh sheet for a new
+configuration/permission set, as rows from the old one are never archived.
 
 ## REST (local HTTP API)
 
