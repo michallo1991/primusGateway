@@ -33,12 +33,16 @@ editing and command jobs.
    `download_truncated`).
 4. If the task comes from an issue, read it with `github.issue_get` and
    `github.issue_comments`; locate the code with `agent.search`/`agent.read`.
-5. Make the smallest correct change with `agent.edit`/`agent.write`, using
-   `expected_sha256` for stale-file protection; run focused tests/builds with
-   `agent.exec` (`argv` form, allowed command tokens from `agent.info`).
+5. Make the smallest correct change. When `agent.info` shows `"tasks": true`
+   for the workspace, use `agent.apply` (`agent.edit`/`agent.write` fail there
+   with `task_required`) and read its `checks`. Otherwise use
+   `agent.edit`/`agent.write` with `expected_sha256` for stale-file protection
+   and run focused tests/builds with `agent.exec` (`argv` form, allowed command
+   tokens from `agent.info`).
 6. If a branch push/PR is part of the task and `git` is allowed, push the
-   branch with `agent.exec`; create the PR with `github.pr_create` using
-   existing branch names. Otherwise leave changes local and report them.
+   branch with `agent.exec` (an `agent.apply` task lives on
+   `primus-agent/<task>`); create the PR with `github.pr_create` using existing
+   branch names. Otherwise leave changes local and report them.
 7. Rerun failed jobs with `github.actions_rerun` only when appropriate and
    report the `run_id`; poll `github.actions_run_get`/`github.actions_jobs`
    later. Do not claim success before the new conclusion is success.
