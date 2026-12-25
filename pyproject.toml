@@ -43,6 +43,7 @@ all = ["google-auth>=2,<3", "google-auth-oauthlib>=1.2,<2", "requests>=2,<3", "k
 primus-gateway = "primus_gateway.__main__:main"
 primus-gateway-token = "primus_gateway.tokens:main"
 primus-gateway-mcp-secrets = "primus_gateway.mcp_secrets:main"
+primus-gateway-github-auth = "primus_gateway.github.credentials:main"
 primus-gateway-setup = "primus_gateway.setup_wizard:main"
 
 [project.gui-scripts]

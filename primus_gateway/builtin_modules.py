@@ -7,13 +7,16 @@ the common metadata, configuration schema and permission declarations.
 """
 from .agent_harness import AgentHarnessModule, harness_permissions
 from .git_repositories import GitRepositories
+from .github import GitHubModule, github_permissions
 from .mcp_config import MCPPool
 from .modules import Module, ModuleError
 from .st_headless import SillyTavernHeadless
 from .st_live import SillyTavernLiveModule
 
-BUILTIN_MODULE_NAMES = ("git", "sillytavern", "sillytavern_live", "mcp", "agent_harness")
-CONFIGURABLE_BUILTIN_MODULES = frozenset(("git", "sillytavern_live", "agent_harness"))
+BUILTIN_MODULE_NAMES = ("git", "sillytavern", "sillytavern_live", "mcp",
+                        "agent_harness", "github")
+CONFIGURABLE_BUILTIN_MODULES = frozenset(("git", "sillytavern_live",
+                                          "agent_harness", "github"))
 MCP_PERMISSIONS = ("process.exec", "network.access", "credential.read")
 
 

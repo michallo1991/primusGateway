@@ -29,8 +29,9 @@ does not import campaign code or data from other repositories.
 | `mcp_secrets.py` | OS keyring-backed Bearer credential references for HTTPS MCP servers |
 | `plugins.py` | Entry-point discovery and explicit plugin loading (`primus_gateway.plugins`) |
 | `modules.py` | Common module contract (`Module`, `ModuleManager`), configuration validation, declared permissions, dependencies and isolated lifecycle |
-| `builtin_modules.py` | Built-in modules (`git`, `sillytavern`, `sillytavern_live`, `mcp`, `agent_harness`) and legacy plugin wrapper |
+| `builtin_modules.py` | Built-in modules (`git`, `sillytavern`, `sillytavern_live`, `mcp`, `agent_harness`, `github`) and legacy plugin wrapper |
 | `agent_harness/` | Local agent harness module (`agent.*`): workspace-scoped file tools, bounded command jobs, in-memory job manager |
+| `github/` | GitHub REST module (`github.*`): issue/PR/Actions tools, bounded stdlib HTTP client, OS-keyring credential references |
 | `git_repositories.py` | Multi-repository read-only Git module with aliases and pagination |
 | `st_live.py` / `st_simulator.py` | Experimental live SillyTavern module (CDP backend and deterministic simulator) |
 | `policy.py` / `tool_inventory.py` | Per-tool allow/ask/deny policy, local approval dialog and discovery inventory |
@@ -63,7 +64,8 @@ mailbox content are data. Modules, remote MCP endpoints, local plugins and MCP
 stdio servers are trusted local code explicitly configured by the operator;
 they are not sandboxed. Module permissions are activation gates and reporting
 inventory, not isolation. In particular the `agent_harness` module's configured
-commands run with the gateway user's OS permissions. See
+commands run with the gateway user's OS permissions, and the `github` module's
+configured token grants its real GitHub permissions to its operations. See
 [../SECURITY.md](../SECURITY.md) for the complete policy.
 
 ## Storage layout
