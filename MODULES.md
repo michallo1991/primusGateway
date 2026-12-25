@@ -212,15 +212,16 @@ the exact historical journal fingerprint.
 | `sillytavern` | `--st-library DIR` (and `--st-chats`) | `{"library": str, "chats": bool}` | `library.read` (+ `library.write` with chats) | `st.*` (Primus stateless content engine) |
 | `sillytavern_live` | `--module-config sillytavern_live=...` (experimental real ST control via headless Chromium/CDP; `backend: "simulator"` for deterministic tests/demos) | `{"backend": "cdp" or "simulator", "st_url": str, "cdp_url": str, "allow_generation": bool, "timeout": number, "generation_timeout": number}` | `sillytavern.control` (+ `sillytavern.generate` when `allow_generation` is true) | `st.live.*` (see [SILLYTAVERN_LIVE.md](SILLYTAVERN_LIVE.md)) |
 | `agent_harness` | `--module-config agent_harness=...` (agentic workspace file and command tools for external chat models) | `{"workspaces": {alias: {"root": str, "read"?: [str], "write"?: [str], "exclude"?: [str], "commands"?: [str], "shell"?: [str], "timeout"?: int, "max_output"?: int, "tasks"?: {"worktrees": str, "base"?: str, "checks"?: {name: {"argv": [str], "timeout"?: int, "env"?: {str: str}}}}}}, "max_jobs"?: int}` | `workspace.read` (+ `workspace.write` when any `write` patterns; `process.exec` when any `commands`, `shell` or task `checks`) | `agent.info`, `agent.list`, `agent.read`, `agent.search`, `agent.write`, `agent.edit`, `agent.exec`, `agent.jobs`, `agent.job_status`, `agent.job_cancel`, `agent.apply`, `agent.task_status`, `agent.tasks` (write/exec/job/task tools omitted when no workspace enables them; see [AGENT_HARNESS.md](AGENT_HARNESS.md)) |
+| `github` | `--module-config github=...` (GitHub issues, pull requests and Actions; OS-keyring token reference) | `{"api_url"?: str, "credential_ref"?: hex32, "timeout"?: int, "repositories": {alias: {"owner": str, "repo": str, "description"?: str, "write"?: bool}}}` | `network.access`, `repository.read` (+ `repository.write` when any repo has `write: true`; `credential.read` when `credential_ref` is set) | `github.info`, `github.issue_list/get/comments`, `github.pr_list/get/files`, `github.actions_runs/run_get/jobs/job_log`; write tools `github.issue_create/update/comment`, `github.pr_create/review`, `github.actions_rerun` only when a repo has `write: true` (see [GITHUB_MODULE.md](GITHUB_MODULE.md)) |
 | `mcp` | `--mcp-command`, `--mcp-server`, ... | `{"servers": [...]}` | `process.exec` / `network.access` / `credential.read` depending on servers | `mcp_<label>.*` |
 
 All built-in modules are always present in the module report (as `disabled`
 when not configured), so `--list-modules` shows what the gateway can run. The
 original adapter classes (`GitPlugin`, `SillyTavernHeadless`, `MCPPool`) are
 unchanged and remain directly usable without the module manager; the agent
-harness is implemented as a built-in module package in
-`primus_gateway/agent_harness/` and can also be loaded programmatically with
-`AgentHarnessModule`.
+harness and GitHub module are implemented as built-in module packages in
+`primus_gateway/agent_harness/` and `primus_gateway/github/` and can also be
+loaded programmatically with `AgentHarnessModule` / `GitHubModule`.
 
 ## Legacy plugins
 

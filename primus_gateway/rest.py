@@ -96,6 +96,24 @@ ERROR_STATUS = {
     "task_worktree_missing": 409,
     "task_limit_reached": 422,
     "task_base_unavailable": 422,
+    # GitHub module caller/environment outcomes.
+    "repository_not_found": 404,
+    "repository_read_only": 403,
+    "github_auth_required": 403,
+    "github_auth_failed": 401,
+    "github_auth_unavailable": 503,
+    "github_forbidden": 403,
+    "github_not_found": 404,
+    "github_rate_limited": 429,
+    "github_timeout": 504,
+    "github_unavailable": 503,
+    "github_conflict": 409,
+    "github_validation_failed": 422,
+    "github_redirect_blocked": 502,
+    "github_protocol_error": 502,
+    "github_request_failed": 502,
+    "github_response_too_large": 502,
+    "github_request_too_large": 422,
 }
 
 

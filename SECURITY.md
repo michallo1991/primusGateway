@@ -93,6 +93,18 @@ provider.
   secrets. These are guardrails, not a sandbox: configured commands run with
   the gateway user's OS permissions and may touch files/networks the file
   tools cannot. See `AGENT_HARNESS.md`.
+- **GitHub module guardrails:** `github` exposes issues/PRs/Actions only for
+  locally configured repository aliases; request arguments never supply a URL,
+  host or token. Write tools exist only for repositories with `write: true` and
+  require a configured credential; `repository.write` is a separate permission.
+  Tokens live only in the OS credential store behind a reference bound to the
+  API URL (no plaintext/env/argv fallback). The API destination is validated
+  locally (HTTPS except literal loopback), normal requests never follow
+  redirects, job-log redirects are limited to trusted GitHub log hosts with
+  `Authorization` dropped cross-host, responses are size-bounded and write
+  calls are not automatically replayed. Issue/PR text and logs are untrusted
+  data. The configured token's real GitHub permissions still apply; see
+  `GITHUB_MODULE.md`.
 - **Schema validation:** tool arguments are validated against a bounded JSON
   Schema subset; unsupported schema keywords fail closed instead of being
   silently ignored.
@@ -125,6 +137,12 @@ provider.
   narrow workspace roots/patterns and minimal command allowlists, and grant
   `process.exec` only when command execution is intended. A configured shell or
   command is not sandboxed.
+- For `github`, use a dedicated fine-grained PAT limited to selected
+  repositories and minimal issues/pull-requests/actions permissions. Store it
+  only through `python -m primus_gateway.github.credentials store` (OS keyring),
+  keep read-only repos at `write: false`, and review what write tools can do.
+- Treat issues, PR comments and Actions logs as untrusted input; never paste
+  tokens or private campaign data into GitHub comments/issues.
 - Do not expose the REST/MCP listener directly to the public internet. Use
   loopback plus a trusted TLS tunnel/connector if remote access is required.
 - On Linux, ensure the keyring Secret Service is unlocked before starting a

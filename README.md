@@ -33,13 +33,18 @@ Try it without any account or model: run the
 - **Google mailbox transports** — Google Docs and Google Sheets with OAuth or
   service-account authentication, incremental polling, quarantine, archiving
   and verified readback.
-- **Safe local adapters** — read-only committed-HEAD Git tools with path
+- **Safe local adapters** - read-only committed-HEAD Git tools with path
   allowlists; read-only SillyTavern cards/lorebooks/personas with opt-in
   append-only chat storage; optional agent harness for explicitly configured
   workspace file and command tools.
-- **Modular architecture** — built-in and installed modules (`git`,
-  `sillytavern`, `sillytavern_live`, `mcp`, `agent_harness`) with declared
-  permissions, config schemas, configuration validation and isolated loading.
+- **GitHub integration** - built-in `github` module for issues, pull requests
+  and GitHub Actions (read run/jobs/logs, rerun failed jobs, comment, close
+  issues, create PRs/reviews) with OS-keyring credentials and per-repo
+  read/write opt-in.
+- **Modular architecture** - built-in and installed modules (`git`,
+  `sillytavern`, `sillytavern_live`, `mcp`, `agent_harness`, `github`) with
+  declared permissions, config schemas, configuration validation and isolated
+  loading.
 - **Explicit permissions** — operator-selected modules, plugins, MCP servers,
   path patterns and per-tool `allow` / `ask` / `deny` policy with local approval.
 - **Optional desktop panel** — Tk profile editor and worker launcher; the CLI
@@ -249,6 +254,27 @@ and [GEM_AGENT.md](GEM_AGENT.md) for agent workflow instructions. See
 [AGENT_HARNESS.md](AGENT_HARNESS.md) for configuration, operations, limits,
 permissions, security and REST/MCP/stdin examples.
 
+### 8. GitHub module (issues, PRs, Actions)
+
+The built-in `github` module (`github.*`) exposes GitHub REST operations for
+issues, pull requests and Actions. It reads workflow runs, jobs and job logs,
+reruns failed jobs, reads/comments on/closes issues, creates pull requests and
+submits reviews. Repositories are selected by local aliases; write tools are
+opt-in per repository and tokens live only in the OS credential store behind a
+reference. Together with `agent_harness` it supports fixing a failed build:
+read the Actions log, edit/test in a local worktree, push a branch, open a PR,
+rerun/inspect checks and close the issue.
+
+```powershell
+python -m primus_gateway.github.credentials store
+python -m primus_gateway `
+  --module-config github=@C:\Private\github.json `
+  --module-config agent_harness=@C:\Private\agent-harness.json `
+  --document DOCUMENT_ID --oauth-client C:\Private\oauth-client.json
+```
+
+See [GITHUB_MODULE.md](GITHUB_MODULE.md) and [GEM_GITHUB.md](GEM_GITHUB.md).
+
 ## Modular architecture and modules
 
 The core is transport-neutral and domain-independent. Transports (stdin,
@@ -271,18 +297,19 @@ python -m primus_gateway --module hello --grant-permission example.greet
 python -m primus_gateway --repo C:\Projects\Example --allow README.md --disable-module git
 ```
 
-Built-in modules `git`, `sillytavern`, `sillytavern_live`, `agent_harness` and
-`mcp` wrap the existing adapters and are activated by the existing flags or,
-for Git multi-repository configuration, live SillyTavern and the agent
-harness, by `--module-config git=@FILE`, `--module-config sillytavern_live=...`
-and `--module-config agent_harness=@FILE`. Legacy activation flags and
-`--module-config` for configurable built-ins implicitly grant the permissions
-declared by the module they activate; explicit `--module` entries require
-`--grant-permission` for declared permissions. Permissions are activation
-gates, not a sandbox. See [GIT_MODULE.md](GIT_MODULE.md),
-[SILLYTAVERN_LIVE.md](SILLYTAVERN_LIVE.md) and
-[AGENT_HARNESS.md](AGENT_HARNESS.md). Legacy plugins loaded with `--plugin`
-are wrapped as modules declaring `plugin.execute`.
+Built-in modules `git`, `sillytavern`, `sillytavern_live`, `agent_harness`,
+`github` and `mcp` wrap the existing adapters and are activated by the existing
+flags or, for Git multi-repository configuration, live SillyTavern, the agent
+harness and GitHub, by `--module-config git=@FILE`, `--module-config
+sillytavern_live=...`, `--module-config agent_harness=@FILE` and
+`--module-config github=@FILE`. Legacy activation flags and `--module-config`
+for configurable built-ins implicitly grant the permissions declared by the
+module they activate; explicit `--module` entries require `--grant-permission`
+for declared permissions. Permissions are activation gates, not a sandbox. See
+[GIT_MODULE.md](GIT_MODULE.md), [SILLYTAVERN_LIVE.md](SILLYTAVERN_LIVE.md),
+[AGENT_HARNESS.md](AGENT_HARNESS.md) and [GITHUB_MODULE.md](GITHUB_MODULE.md).
+Legacy plugins loaded with `--plugin` are wrapped as modules declaring
+`plugin.execute`.
 
 ## Private storage
 
@@ -313,7 +340,9 @@ idempotent journal replay, bounded schema validation, explicit module/plugin/MCP
 opt-in, per-tool allow/ask/deny policy, private file permissions and no secret
 logging. The `agent_harness` module is not a sandbox: local commands configured
 with its `commands`/`shell` settings run with the gateway user's OS permissions.
-Read the full model and operational checklist in
+The `github` module sends the configured token only to the validated API host;
+write tools exist only for explicitly writable repositories and a configured
+OS-keyring credential. Read the full model and operational checklist in
 **[SECURITY.md](SECURITY.md)**.
 
 ## Documentation
@@ -326,8 +355,10 @@ Read the full model and operational checklist in
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — components, request lifecycle and design constraints
 - [MODULES.md](MODULES.md) — module contract, permissions, configuration, lifecycle and discovery
 - [GIT_MODULE.md](GIT_MODULE.md) — read-only single/multi-repository Git module
-- [AGENT_HARNESS.md](AGENT_HARNESS.md) — local agent harness module (`agent.*`)
-- [SILLYTAVERN_LIVE.md](SILLYTAVERN_LIVE.md) — experimental live SillyTavern module
+- [AGENT_HARNESS.md](AGENT_HARNESS.md) - local agent harness module (`agent.*`)
+- [GITHUB_MODULE.md](GITHUB_MODULE.md) - GitHub issues, pull requests and Actions module (`github.*`)
+- [GEM_GITHUB.md](GEM_GITHUB.md) - Gemini GitHub/CI workflow instructions
+- [SILLYTAVERN_LIVE.md](SILLYTAVERN_LIVE.md) - experimental live SillyTavern module
 - [ST_HEADLESS.md](ST_HEADLESS.md) — SillyTavern headless mode
 - [PLUGIN_SDK.md](PLUGIN_SDK.md) — plugin entry point contract and lifecycle
 - [GEM.md](GEM.md) / [GEM_SHEETS.md](GEM_SHEETS.md) — model instructions for Google mailboxes

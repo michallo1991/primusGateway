@@ -6,6 +6,13 @@ include CONTRIBUTING.md
 include CHANGELOG.md
 include GEM.md
 include GEM_SHEETS.md
+include GEM_AGENT.md
+include GEM_GITHUB.md
+include MODULES.md
+include GIT_MODULE.md
+include GITHUB_MODULE.md
+include AGENT_HARNESS.md
+include SILLYTAVERN_LIVE.md
 include PLUGIN_SDK.md
 include ST_HEADLESS.md
 recursive-include docs *.md *.png

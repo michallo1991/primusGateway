@@ -177,12 +177,16 @@ leak.
 | Status | Codes |
 | --- | --- |
 | 400 | `invalid_request` |
-| 403 | `approval_required`, `approval_denied`, `path_denied`, `command_not_allowed`, `shell_not_allowed`, token lacks scope |
-| 404 | `tool_unavailable`, `unknown_request`, `not_found`, `path_unavailable`, `workspace_not_found`, `path_not_found`, `job_not_found` |
-| 409 | `request_id_conflict`, `outcome_unknown`, `base_changed`, `base_not_ancestor`, `count_mismatch`, `chat_card_mismatch`, `file_changed` |
+| 401 | `github_auth_failed` |
+| 403 | `approval_required`, `approval_denied`, `path_denied`, `command_not_allowed`, `shell_not_allowed`, `repository_read_only`, `github_auth_required`, `github_forbidden`, token lacks scope |
+| 404 | `tool_unavailable`, `unknown_request`, `not_found`, `path_unavailable`, `workspace_not_found`, `path_not_found`, `job_not_found`, `repository_not_found`, `github_not_found` |
+| 409 | `request_id_conflict`, `outcome_unknown`, `base_changed`, `base_not_ancestor`, `count_mismatch`, `chat_card_mismatch`, `file_changed`, `github_conflict` |
 | 413 | `request_too_large` |
-| 422 | `invalid_arguments`, `not_text`, `not_a_file`, `not_a_directory`, `file_exists`, `file_not_found`, `edit_no_match`, `edit_not_unique`, `command_not_found`, `job_limit_reached`, `commit_sha_required`, `too_many_paths`, `file_too_large`, `diff_too_large`, `chat_too_large` |
-| 503 | `journal_unavailable`, `retryable_storage_unavailable`, `storage_unavailable`, `harness_closed` |
+| 422 | `invalid_arguments`, `not_text`, `not_a_file`, `not_a_directory`, `file_exists`, `file_not_found`, `edit_no_match`, `edit_not_unique`, `command_not_found`, `job_limit_reached`, `commit_sha_required`, `too_many_paths`, `file_too_large`, `diff_too_large`, `chat_too_large`, `github_validation_failed`, `github_request_too_large` |
+| 429 | `github_rate_limited` |
+| 502 | `github_redirect_blocked`, `github_protocol_error`, `github_request_failed`, `github_response_too_large` |
+| 503 | `journal_unavailable`, `retryable_storage_unavailable`, `storage_unavailable`, `harness_closed`, `github_auth_unavailable`, `github_unavailable` |
+| 504 | `github_timeout` |
 | 500 | everything else (`tool_failed`, `invalid_tool_schema`, ...) |
 
 `invalid_arguments` is deliberately terse and does not name the offending
