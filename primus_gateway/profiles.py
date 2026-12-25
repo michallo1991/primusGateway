@@ -17,16 +17,17 @@ NAME = re.compile(r"[A-Za-z0-9_-]{1,48}")
 ROOT = paths.desktop()
 DEFAULT = dict(name="", transport="sheets", mailbox="", auth="oauth",
                credential="", repo="", allow=[], plugins=[], mcp_command="",
-               mcp_args=[], mcp_name="local", compact=False, idle_fast=False, tool_policy=None, mcp_servers=[])
+               mcp_args=[], mcp_name="local", compact=False, idle_fast=False, tool_policy=None, mcp_servers=[],
+               worktree="")
 
 
 def validate_profile(value, *, creating=False):
     if (not isinstance(value, dict) or set(value) - set(DEFAULT)
-            or (set(DEFAULT) - {"tool_policy", "mcp_servers"}) - set(value)):
+            or (set(DEFAULT) - {"tool_policy", "mcp_servers", "worktree"}) - set(value)):
         raise ValueError("invalid profile fields")
     p = dict(DEFAULT, **value)
     p["tool_policy"] = validate_policy(p["tool_policy"])
-    for key in ("name", "transport", "mailbox", "auth", "credential", "repo", "mcp_command", "mcp_name"):
+    for key in ("name", "transport", "mailbox", "auth", "credential", "repo", "worktree", "mcp_command", "mcp_name"):
         if not isinstance(p[key], str) or "\0" in p[key] or len(p[key]) > 4096:
             raise ValueError("invalid profile field: " + key)
         p[key] = p[key].strip()
@@ -68,10 +69,21 @@ def validate_profile(value, *, creating=False):
         p["repo"] = str(repo)
         if ROOT.resolve().is_relative_to(repo):
             raise ValueError("desktop storage must remain outside the exposed repository")
+    if p["worktree"]:
+        # Existence is checked when the worker starts: a removed worktree must
+        # not make every saved profile unreadable.
+        worktree = Path(p["worktree"]).expanduser()
+        if not p["repo"] or not worktree.is_absolute():
+            raise ValueError("a worktree requires a Git repository and an absolute folder")
+        worktree = worktree.resolve()
+        if ROOT.resolve().is_relative_to(worktree):
+            raise ValueError("desktop storage must remain outside the exposed worktree")
+        p["worktree"] = str(worktree)
     if not p["credential"]:
         raise ValueError("select a local Google credential JSON file")
     credential = Path(p["credential"]).expanduser().resolve(strict=True)
-    if not credential.is_file() or (p["repo"] and credential.is_relative_to(Path(p["repo"]))):
+    if (not credential.is_file()
+            or any(p[key] and credential.is_relative_to(Path(p[key])) for key in ("repo", "worktree"))):
         raise ValueError("keep credentials outside the exposed repository")
     p["credential"] = str(credential)
     return p
@@ -83,6 +95,8 @@ def permission_key(p):
               p["mcp_command"], p["mcp_args"], p["mcp_name"], p["auth"], p["credential"]]
     if p.get("mcp_servers"):
         fields.append({"mcp_servers": p["mcp_servers"]})
+    if p.get("worktree"):
+        fields.append({"worktree": p["worktree"]})
     if p.get("tool_policy") is not None:
         fields.append({"tool_policy": p["tool_policy"]})
     return hashlib.sha256(json.dumps(fields, ensure_ascii=True, sort_keys=True).encode()).hexdigest()
@@ -103,7 +117,7 @@ class Profiles:
 
     def save(self, value):
         p = validate_profile(value)
-        if p["repo"] and self.root.resolve().is_relative_to(Path(p["repo"])):
+        if any(p[key] and self.root.resolve().is_relative_to(Path(p[key])) for key in ("repo", "worktree")):
             raise ValueError("profile storage must remain outside the exposed repository")
         # Bind a mailbox to one profile and one set of permissions. Reusing an
         # old mailbox with changed permissions can replay stale queued requests.

@@ -36,6 +36,15 @@ blank and click **Create private Sheets mailbox**, then start the gateway. Docs
 requires an existing document. Plugin entry points are listed without importing
 them; opt in by name.
 
+**Worktree per gateway.** On **Tools & permissions**, pick the worktree this
+profile serves; the list comes from `git worktree list` of the selected
+repository, and an empty value means the repository folder itself. Create
+worktrees yourself (`git worktree add`). The choice is part of the profile's
+permissions, so another worktree needs a new profile and mailbox. The panel runs
+one gateway at a time; to run several together, start CLI workers with
+`--worktree` (see [AGENT_HARNESS.md](../AGENT_HARNESS.md)). The panel itself does
+not configure the agent harness.
+
 Changing the exposed tool set or permissions requires a **new profile and a
 fresh private mailbox**. Existing profiles allow transport tuning without
 changing their scope. The panel saves, starts and stops local actions; the

@@ -15,6 +15,7 @@ from .profiles import Profiles, DEFAULT, validate_profile, command_args
 from .plugins import discover_plugins
 from .google_sheets import spreadsheet_id
 from .process_lock import process_lock
+from .worktrees import list_worktrees
 from .tool_inventory import PolicyEditor, adapter_args
 from .mcp_config import combined_servers, validate_servers, import_config
 from .mcp_secrets import CredentialStore
@@ -131,6 +132,7 @@ class Panel:
         self.create = ttk.Button(general, text="Create private Sheets mailbox", command=lambda: self.start(True))
         self.create.pack(anchor="w")
         self.field(tools, "Git repository (optional)", "repo", browse="directory")
+        self.worktree_field(tools)
         self.allow = self.lines(tools, "Allowed committed paths — one pattern per line")
         self.plugins = self.lines(tools, "Enabled installed plugins — one name per line", height=3)
         ttk.Label(tools, text="Installed: " + (", ".join(sorted(discover_plugins())) or "none"),
@@ -237,6 +239,33 @@ class Panel:
             button = ttk.Button(row, text="Browse…", command=choose)
             button.pack(side="left", padx=4)
             self.editors.append((button, "normal"))
+
+    def worktree_field(self, parent):
+        ttk.Label(parent, text="Worktree served by this gateway (empty = repository folder)").pack(anchor="w")
+        choices = {}
+
+        def refresh():
+            choices.clear()
+            choices["(repository folder)"] = ""
+            repo = self.vars["repo"].get().strip()
+            if repo:
+                try:
+                    for row in list_worktrees(Path(repo).expanduser()):
+                        choices[(row["branch"] or "detached") + " — " + row["path"]] = row["path"]
+                except (ValueError, OSError):
+                    self.status.set("Could not list worktrees — check the repository folder")
+            widget.configure(values=list(choices))
+
+        def choose(_event):
+            self.vars["worktree"].set(choices.get(widget.get(), ""))
+
+        widget = ttk.Combobox(parent, textvariable=self.vars["worktree"], state="readonly", postcommand=refresh)
+        widget.pack(fill="x", pady=(2, 7))
+        widget.bind("<<ComboboxSelected>>", choose)
+        self.editors.append((widget, "readonly"))
+        # Another repository invalidates the selected worktree. Loading a profile
+        # sets "repo" before "worktree", so the saved choice survives.
+        self.vars["repo"].trace_add("write", lambda *_: self.vars["worktree"].set(""))
 
     def lines(self, parent, title, height=5):
         ttk.Label(parent, text=title).pack(anchor="w")
@@ -549,6 +578,7 @@ class Panel:
             if not messagebox.askyesno("Confirm permissions",
                 "Only use a private mailbox. Every editor can issue requests.\n"
                 "Selected Git paths: " + (", ".join(p["allow"]) or "none") +
+                ("\nWorktree: " + p["worktree"] if p["worktree"] else "") +
                 "\nPlugins: " + (", ".join(p["plugins"]) or "none") +
                 "\nMCP: " + (", ".join(server["name"] + ": " + server.get("url", server.get("command", "")) for server in combined_servers(p["mcp_command"], p["mcp_args"], p["mcp_name"], p["mcp_servers"])) or "disabled") +
                 "\nTool policy: " + ("legacy read-only" if p["tool_policy"] is None else json.dumps(p["tool_policy"], sort_keys=True)) +

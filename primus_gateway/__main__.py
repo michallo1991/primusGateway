@@ -7,7 +7,7 @@ from pathlib import Path
 import stat
 import sys
 
-from . import VERSION_LABEL, __version__, paths
+from . import VERSION_LABEL, __version__, paths, worktrees
 from .builtin_modules import (BUILTIN_MODULE_NAMES, CONFIGURABLE_BUILTIN_MODULES,
                               AgentHarnessModule, GitModule, LegacyPluginModule,
                               MCPModule, SillyTavernLiveModule, SillyTavernModule,
@@ -44,6 +44,8 @@ def main():
     parser.add_argument("--repo", type=Path)
     parser.add_argument("--allow", action="append", default=[],
                         help="Allowed committed path pattern; repeatable")
+    parser.add_argument("--worktree", action="append", default=[], metavar="[ALIAS=]BRANCH_OR_FOLDER",
+                        help="Serve an existing Git worktree instead of the configured checkout")
     parser.add_argument("--database", type=Path,
                         default=paths.database())
     transport = parser.add_mutually_exclusive_group()
@@ -190,6 +192,11 @@ def main():
     repo_root = args.repo.resolve(strict=True) if args.repo else None
     if repo_root and "git" in module_configs:
         parser.error("use either --repo/--allow or --module-config git, not both")
+    if args.worktree:
+        try:
+            repo_root, module_configs = worktrees.apply(args.worktree, repo_root, module_configs)
+        except ValueError as exc:
+            parser.error(str(exc))
     database = args.database.expanduser().resolve()
     if repo_root and database.is_relative_to(repo_root) and not local_discovery:
         parser.error("keep the journal outside the exposed repository")
