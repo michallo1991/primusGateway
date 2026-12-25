@@ -209,6 +209,39 @@ git worktree remove C:\Private\agent-worktrees\project\fix-login
 git branch -D primus-agent/fix-login
 ```
 
+### A different worktree per gateway (`--worktree`)
+
+Several gateways can share one configuration and each work in its own Git
+worktree. Create the worktrees yourself, give every gateway its own mailbox and
+select one by branch name or folder:
+
+```powershell
+git -C C:\Projects\Example worktree add C:\Projects\Example-feature feature/login
+
+python -m primus_gateway `
+  --module-config agent_harness=@C:\Private\agent-harness.json `
+  --worktree feature/login `
+  --sheets SECOND_SPREADSHEET_ID --oauth-client C:\Private\oauth-client.json
+```
+
+A single `--worktree BRANCH_OR_FOLDER` moves `--repo`, every `git` repository
+and every workspace that is a Git checkout (a workspace below the root keeps its
+subfolder); folders outside Git stay as configured. When several repositories
+are configured, name the alias instead: `--worktree project=feature/login`
+(repeatable; `--repo` has the alias `default`).
+
+- The gateway never creates the worktree and refuses to start when the
+  selection does not match exactly one.
+- With `--worktree`, new tasks start from the selected worktree's `HEAD`;
+  `tasks.base` is ignored for the moved workspace.
+- Task names and `primus-agent/*` branches belong to the repository, so gateways
+  sharing one `tasks.worktrees` directory see the same tasks. Do not apply
+  changes to one task from two gateways at once.
+- `commands` and `checks` with absolute paths keep pointing where you wrote them,
+  for example at the main checkout's `.venv`.
+- A different worktree is a different journal channel, so use a fresh mailbox
+  when you move a gateway.
+
 ### Path policy and always-blocked files
 
 Every request path must be strict relative (no absolute paths, drive letters,

@@ -34,6 +34,7 @@ does not import campaign code or data from other repositories.
 | `git_repositories.py` | Multi-repository read-only Git module with aliases and pagination |
 | `st_live.py` / `st_simulator.py` | Experimental live SillyTavern module (CDP backend and deterministic simulator) |
 | `policy.py` / `tool_inventory.py` | Per-tool allow/ask/deny policy, local approval dialog and discovery inventory |
+| `worktrees.py` | `--worktree`: moves configured checkout roots into an existing Git worktree |
 | `storage.py` / `paths.py` / `process_lock.py` | Private directories/files, default data-home resolution and single-instance locks |
 | `profiles.py` / `desktop.py` | Local desktop profiles and the optional Tk panel |
 | `diagnostics.py` / `tokens.py` | Installation diagnostics and private REST token-file helper |

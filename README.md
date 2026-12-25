@@ -240,6 +240,10 @@ python -m primus_gateway `
   --document DOCUMENT_ID --oauth-client C:\Private\oauth-client.json
 ```
 
+`--worktree BRANCH_OR_FOLDER` points one gateway (Git tools and agent harness)
+at an existing Git worktree, so several gateways can share one configuration and
+work on different branches.
+
 Use [GEM.md](GEM.md) or [GEM_SHEETS.md](GEM_SHEETS.md) for the mailbox format
 and [GEM_AGENT.md](GEM_AGENT.md) for agent workflow instructions. See
 [AGENT_HARNESS.md](AGENT_HARNESS.md) for configuration, operations, limits,
