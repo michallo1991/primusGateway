@@ -98,6 +98,10 @@ a bad request row is quarantined with an `ERROR` response (`0.5.2+`).
 
 Useful options:
 
+- `--sheets-max-response N` — page a response only above `N` bytes (default
+  100,000, range 32,000–1,000,000). Other transports page at 32,000. Larger
+  values need fewer `response.page` rounds but make the model read longer cell
+  runs; lower it if the model loses or truncates parts.
 - `--readback` — mirror responses larger than 12,000 characters into a fresh
   private Docs document, verify the full payload by reading it back, and cache
   only the document link in SQLite. Creation is best-effort between polls.

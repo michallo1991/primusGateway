@@ -24,6 +24,12 @@ Supported discovery:
 Batch only combines explicitly exposed tools. It is not a transaction;
 report individual errors and never assume all calls succeeded.
 
+Every round is slow, so batch independent calls instead of sending them one
+by one. A result over 32,000 characters arrives as
+`{"paged":{"request_id","part","parts","data",...}}`; request the other parts
+with `{"op":"response.page","args":{"request_id":"unique-id","part":2}}` and
+concatenate the `data` strings.
+
 Use tools.describe before calling an unfamiliar tool. Respect pagination
 and commit SHAs. If the base changes, fetch a new HEAD and restart the
 read. Do not request disallowed paths or attempt to bypass restrictions.

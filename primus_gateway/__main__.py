@@ -13,7 +13,7 @@ from .builtin_modules import (BUILTIN_MODULE_NAMES, CONFIGURABLE_BUILTIN_MODULES
                               LegacyPluginModule, MCPModule, SillyTavernLiveModule,
                               SillyTavernModule, github_permissions,
                               harness_permissions, mcp_permissions)
-from .core import Gateway, Registry, encode
+from .core import MAX_RESPONSE, RESPONSE_CEILING, Gateway, Registry, encode
 from .diagnostics import diagnose, ready as installation_ready
 from .mcp_config import combined_servers, parse_server
 from .modules import (ModuleManager, discover_modules, instantiate_module,
@@ -21,7 +21,7 @@ from .modules import (ModuleManager, discover_modules, instantiate_module,
 from .plugins import discover_plugins
 from .google_docs import document_id, docs_url, serve
 from .google_sheets import (
-    MAX_ROWS, WARN_ROWS, SheetsTransport, spreadsheet_id, create_mailbox,
+    MAX_ROWS, PAGING_THRESHOLD, WARN_ROWS, SheetsTransport, spreadsheet_id, create_mailbox,
 )
 from .google_auth import get_credentials
 from .storage import ensure_private_file
@@ -84,6 +84,9 @@ def main():
                         help="Move old answered Sheets rows to the local journal when the mailbox is large and idle")
     parser.add_argument("--sheets-warn-rows", type=int, metavar="N",
                         help="Warn when a Sheets mailbox tab reaches N rows; default 3000, 0 disables")
+    parser.add_argument("--sheets-max-response", type=int, metavar="BYTES",
+                        help="Page Sheets responses above this size; default %d, %d-%d"
+                        % (PAGING_THRESHOLD, MAX_RESPONSE, RESPONSE_CEILING))
     parser.add_argument("--readback", action="store_true",
                         help="Mirror large Sheets responses to verified private Docs documents")
     parser.add_argument("--compact-sheets", action="store_true", help="Use larger Unicode response cells (experimental)")
@@ -167,6 +170,12 @@ def main():
             parser.error("Sheets tuning options require a Sheets transport")
         if not 0 <= args.sheets_warn_rows <= MAX_ROWS:
             parser.error("--sheets-warn-rows must be between 0 and %d" % MAX_ROWS)
+    if args.sheets_max_response is not None:
+        if not (args.sheets or args.create_sheets):
+            parser.error("Sheets tuning options require a Sheets transport")
+        if not MAX_RESPONSE <= args.sheets_max_response <= RESPONSE_CEILING:
+            parser.error("--sheets-max-response must be between %d and %d"
+                         % (MAX_RESPONSE, RESPONSE_CEILING))
     if args.archive_docs and not args.document:
         parser.error("--archive-docs requires a Docs transport")
     if args.create_sheets and not args.oauth_client:
@@ -411,7 +420,10 @@ def main():
                 with process_lock(("sheets:" + args.sheets) if args.sheets else ("docs:" + args.document)):
                     if stop and stop():
                         return
-                    gateway = Gateway(registry, database, channel)
+                    max_response = MAX_RESPONSE
+                    if args.sheets:
+                        max_response = args.sheets_max_response or PAGING_THRESHOLD
+                    gateway = Gateway(registry, database, channel, max_response=max_response)
                     print("Worker started; mailbox lock acquired.", flush=True)
                     schedule = PollSchedule(adaptive=args.adaptive_poll)
                     if args.sheets:

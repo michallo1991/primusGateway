@@ -19,6 +19,9 @@ RESPONSE_HEADER = ["ID", "Result", "Status", "Part", "Parts", "SHA256", "Request
 CHUNK_SIZE = 12000
 COMPACT_CHUNK_SIZE = 24000  # At most 48,000 UTF-16 code units per cell.
 MAX_RESPONSE = 1_000_000
+# Gateway paging threshold for this transport: responses are already split into
+# rows, so a batch of file reads fits one round instead of several page requests.
+PAGING_THRESHOLD = 100_000
 MAX_ROWS = 4000
 MAX_REQUEST = 48000
 IDLE_AUDIT_SECONDS = 30

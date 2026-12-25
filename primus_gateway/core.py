@@ -12,6 +12,7 @@ ERROR_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 MAX_REQUEST = 48000  # UTF-8 bytes; same as the Sheets mailbox, below its 50,000-character cell limit
 MAX_RESPONSE = 32000
 PAGE_CHARS = 12000  # encode() is ASCII; worst-case JSON escaping stays well under MAX_RESPONSE
+RESPONSE_CEILING = 1_000_000  # largest max_response a transport may ask for
 PAGE_TOOL = "gateway.response_page"  # public name of op "response.page" in REST/MCP
 PROTOCOL_OPERATIONS = ("system.ping", "system.capabilities", "tools.list",
                        "tools.describe", "tools.call", "tools.batch")
@@ -433,9 +434,14 @@ class Registry:
 
 
 class Gateway:
-    def __init__(self, registry, database, channel):
+    def __init__(self, registry, database, channel, *, max_response=MAX_RESPONSE):
         if not isinstance(channel, str) or not channel or len(channel) > 256:
             raise ValueError("channel must be a non-empty string of at most 256 characters")
+        if type(max_response) is not int or not MAX_RESPONSE <= max_response <= RESPONSE_CEILING:
+            raise ValueError("invalid response limit")
+        # A transport that carries larger replies pages later and in larger steps.
+        self.max_response = max_response
+        self.page_chars = PAGE_CHARS * max_response // MAX_RESPONSE
         self.registry = registry
         self.channel = channel
         self.db = sqlite3.connect(database, timeout=15)
@@ -454,14 +460,14 @@ class Gateway:
     def close(self):
         self.db.close()
 
-    @staticmethod
-    def _paged(request_id, full, part):
-        parts = max(1, -(-len(full) // PAGE_CHARS))
+    def _paged(self, request_id, full, part):
+        size = self.page_chars
+        parts = max(1, -(-len(full) // size))
         if not 1 <= part <= parts:
             raise ToolError("invalid_arguments")
         return {"paged": {"request_id": request_id, "part": part, "parts": parts, "bytes": len(full),
                           "sha256": hashlib.sha256(full.encode("ascii")).hexdigest(),
-                          "data": full[(part - 1) * PAGE_CHARS:part * PAGE_CHARS]}}
+                          "data": full[(part - 1) * size:part * size]}}
 
     def _page_op(self, args, owner):
         if (set(args) != {"request_id", "part"} or not isinstance(args["request_id"], str)
@@ -477,13 +483,13 @@ class Gateway:
         return self._paged(args["request_id"], row[0], args["part"])
 
     def _fit(self, request_id, response):
-        """The response itself, or its first page when it exceeds MAX_RESPONSE.
+        """The response itself, or its first page when it exceeds max_response.
 
         The journal keeps the complete result, so a large answer is never lost and a
         retry with the same ID returns the same pages.
         """
         full = encode(response)
-        if len(full.encode("utf-8")) <= MAX_RESPONSE:
+        if len(full.encode("utf-8")) <= self.max_response:
             return response
         return {"result": self._paged(request_id, full, 1)}
 
