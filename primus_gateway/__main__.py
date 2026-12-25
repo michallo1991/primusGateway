@@ -75,6 +75,8 @@ def main():
                         help="Use bounded adaptive polling instead of a fixed 3 s interval")
     parser.add_argument("--archive-docs", action="store_true",
                         help="Archive exact old Docs pairs when the mailbox is large and idle")
+    parser.add_argument("--archive-sheets", action="store_true",
+                        help="Move old answered Sheets rows to the local journal when the mailbox is large and idle")
     parser.add_argument("--readback", action="store_true",
                         help="Mirror large Sheets responses to verified private Docs documents")
     parser.add_argument("--compact-sheets", action="store_true", help="Use larger Unicode response cells (experimental)")
@@ -151,7 +153,7 @@ def main():
         parser.error("Google transport requires exactly one of --key or --oauth-client")
     if not google_transport and (args.key or args.oauth_client or args.token_file):
         parser.error("Google authentication options require a Google transport")
-    if (args.compact_sheets or args.idle_fast_sheets or args.readback) and not (args.sheets or args.create_sheets):
+    if (args.compact_sheets or args.idle_fast_sheets or args.readback or args.archive_sheets) and not (args.sheets or args.create_sheets):
         parser.error("Sheets tuning options require a Sheets transport")
     if args.archive_docs and not args.document:
         parser.error("--archive-docs requires a Docs transport")
@@ -400,11 +402,24 @@ def main():
                                 gateway.db, gateway.channel, session,
                                 report=lambda line: print(line, flush=True),
                                 sheet_id=args.sheets)
+                        archive = None
+                        if args.archive_sheets:
+                            from .archive import sheets_archiver
+                            archive = sheets_archiver(
+                                transport, gateway.db, gateway.channel,
+                                report=lambda line: print(line, flush=True))
+                            # A mailbox that is already full stops the first poll,
+                            # before any idle cycle could rotate it.
+                            try:
+                                archive()
+                            except Exception as exc:
+                                print("MAINTENANCE | " + type(exc).__name__, flush=True)
+                        jobs = [job for job in (worker.flush if worker else None, archive) if job]
                         result = transport.serve(
                             gateway, once=args.once, stop=stop, reload=reload,
                             log=lambda line: print(line, flush=True),
                             schedule=schedule,
-                            on_idle=worker.flush if worker else None)
+                            on_idle=(lambda: [job() for job in jobs]) if jobs else None)
                     else:
                         archive = None
                         if args.archive_docs:

@@ -238,6 +238,11 @@ class SheetsTransport:
                 self.quarantined[rid] = "completed request was modified"
         return requests
 
+    def invalidate(self):
+        """Drop cached mailbox state after rows were moved outside ``append``."""
+        self._forget_idle()
+        self._poll_cache = None
+
     def snapshot(self, isolate=False):
         # Preparation, migration and explicit readback always validate the full payload.
         self._forget_idle()

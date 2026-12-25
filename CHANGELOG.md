@@ -17,6 +17,8 @@ semantic versioning intent while remaining an alpha.
   with explicit permissions, path/command allowlists, secret filename blocks
   and bounded output. Includes `AGENT_HARNESS.md` and `GEM_AGENT.md` workflow
   instructions for Gemini mailbox chats.
+- `--archive-sheets`: opt-in rotation of old answered Sheets mailbox rows into
+  the local journal database, keeping the 10 newest pairs in the sheet.
 - Agent harness tasks: `agent.apply`, `agent.task_status` and `agent.tasks`.
   One request applies an all-or-nothing multi-file change to an isolated Git
   worktree and branch and runs operator-configured checks; `agent.read`,
