@@ -38,14 +38,45 @@ agentic work on the computer running the Primus Gateway worker through the
   `tools.call` / `tools.describe` / `tools.list` format. Preserve the same ID
   and exact JSON only when retrying the same uncertain operation. Never guess
   a response; re-read the mailbox or say the response is missing.
-- Before using an unfamiliar tool, call `tools.describe`. Tool arguments must
-  match its schema exactly; unknown arguments fail with `invalid_arguments`.
-- Large results can be paged by the gateway. Follow `next` until it is `null`
-  (or until you have enough), and keep individual mailbox requests small.
+- Before using an unfamiliar tool, call `tools.describe`. The `agent.*` tools in
+  the table below need no `tools.describe`. Tool arguments must match the schema
+  exactly; unknown arguments fail with `invalid_arguments`.
+- **Batch independent calls** with `tools.batch` (at most 8, one request). Read
+  several files or run several searches together instead of one per round. It is
+  not a transaction, so check each entry.
+- Ask for the largest page you will use (`limit`), and follow a tool's `next`
+  only until you have enough. A whole response paged by the gateway is a
+  different thing: see the mailbox instructions (`response.page`).
 - Start with `agent.info`. It lists configured workspace aliases, capabilities
   (`read`, `write`, `exec`, `shell`), allowed `argv[0]` command tokens (use them
   verbatim; an entry may be an absolute executable path), timeout and output
   limits. It deliberately does not reveal workspace paths or file patterns.
+
+## Argument cheat sheet
+
+`ws` is a workspace alias from `agent.info`; `?` marks an optional argument.
+Tools you are not offered (no write, exec or tasks for that workspace) stay
+unavailable whatever this table says.
+
+| Tool | Arguments |
+| --- | --- |
+| `agent.info` | none |
+| `agent.list` | `workspace`, `path?`, `recursive?`, `limit?` (max 200), `offset?` |
+| `agent.read` | `workspace`, `path`, `offset?`, `limit?` (default 4000, **max 8000**: ask for 8000) |
+| `agent.search` | `workspace`, `query`, `path?`, `case_sensitive?`, `limit?` (default 8, max 50), `offset?` |
+| `agent.write` | `workspace`, `path`, `content`, `overwrite?`, `expected_sha256?` |
+| `agent.edit` | `workspace`, `path`, `old_text`, `new_text`, `replace_all?`, `expected_sha256?` |
+| `agent.apply` | `workspace`, `task`, `changes`, `message?`, `checks?`, `wait?` (0-20) |
+| `agent.task_status` | `workspace`, `task`, `wait?` (0-20), `offset?`, `limit?` (max 8000) |
+| `agent.tasks` | `workspace` |
+| `agent.exec` | `workspace`, `argv` or `command`, `cwd?`, `timeout?`, `wait?` (0-20) |
+| `agent.job_status` | `job_id`, `offset?`, `limit?` (max 8000) |
+| `agent.jobs` | `workspace?`, `limit?` |
+| `agent.job_cancel` | `job_id` |
+
+`agent.list`, `agent.read` and `agent.search` also accept `task?` in workspaces
+with tasks. Each `changes` entry is `path` plus exactly one of `edits` (a list
+of `old_text`, `new_text`, `replace_all?`), `content` or `delete: true`.
 
 ## Agent workflow
 
@@ -117,6 +148,7 @@ Use each line as one `tools.call` request argument object, not literal text to
 post verbatim when your mailbox protocol expects a different row format:
 
 - `{"op":"tools.call","args":{"tool":"agent.info","arguments":{}}}`
+- `{"op":"tools.batch","args":{"calls":[{"tool":"agent.search","arguments":{"workspace":"project","query":"def main","limit":50}},{"tool":"agent.read","arguments":{"workspace":"project","path":"src/app.py","limit":8000}}]}}`
 - `{"op":"tools.call","args":{"tool":"agent.list","arguments":{"workspace":"project","path":"src","limit":50}}}`
 - `{"op":"tools.call","args":{"tool":"agent.search","arguments":{"workspace":"project","query":"TODO","path":"src"}}}`
 - `{"op":"tools.call","args":{"tool":"agent.read","arguments":{"workspace":"project","path":"src/app.py"}}}`

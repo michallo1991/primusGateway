@@ -58,6 +58,39 @@ class PagingTest(unittest.TestCase):
         self.assertIn("result", gateway.handle("q", page_op("b", 2)))
 
 
+class ResponseLimitTest(unittest.TestCase):
+    def gateway(self, result, **options):
+        registry = Registry()
+        registry.add("demo.big", lambda a: result, "big", {}, enabled=True, read_only=True)
+        gateway = Gateway(registry, ":memory:", "limit", **options)
+        self.addCleanup(gateway.close)
+        return gateway
+
+    def test_raised_limit_returns_in_one_round_what_the_default_pages(self):
+        result = {"text": "x" * 80000}
+        self.assertIn("paged", self.gateway(result).handle("a", call("demo.big"))["result"])
+        raised = self.gateway(result, max_response=100_000)
+        self.assertEqual({"result": result}, raised.handle("a", call("demo.big")))
+
+    def test_pages_grow_with_the_limit_and_stay_under_it(self):
+        result = {"text": "\"\\" * 100000}  # every character doubles again inside data
+        gateway = self.gateway(result, max_response=100_000)
+        first = gateway.handle("a", call("demo.big"))
+        page = first["result"]["paged"]
+        data = page["data"]
+        self.assertEqual(37500, len(data))
+        for part in range(2, page["parts"] + 1):
+            reply = gateway.handle(f"p{part}", page_op("a", part))
+            self.assertLessEqual(len(encode(reply).encode()), 100_000)
+            data += reply["result"]["paged"]["data"]
+        self.assertEqual({"result": result}, json.loads(data))
+
+    def test_invalid_limits_are_rejected(self):
+        for value in (MAX_RESPONSE - 1, 1_000_001, 100_000.0, True):
+            with self.assertRaises(ValueError):
+                self.gateway({}, max_response=value)
+
+
 class TransportPagingTest(unittest.TestCase):
     def setUp(self):
         from primus_gateway.rest import RestGateway
