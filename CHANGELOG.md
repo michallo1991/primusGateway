@@ -22,6 +22,8 @@ semantic versioning intent while remaining an alpha.
   `agent_harness`). The desktop panel stores a worktree per profile.
 - `--archive-sheets`: opt-in rotation of old answered Sheets mailbox rows into
   the local journal database, keeping the 10 newest pairs in the sheet.
+- `--sheets-warn-rows`: warning before the Sheets row limit, with row counts,
+  size and the oldest unresolved request.
 - Agent harness tasks: `agent.apply`, `agent.task_status` and `agent.tasks`.
   One request applies an all-or-nothing multi-file change to an isolated Git
   worktree and branch and runs operator-configured checks; `agent.read`,

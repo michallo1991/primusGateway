@@ -23,6 +23,8 @@ MAX_ROWS = 4000
 MAX_REQUEST = 48000
 IDLE_AUDIT_SECONDS = 30
 MAX_BATCH = 4
+WARN_ROWS = 3000  # Per tab, header excluded; 0 disables the warning.
+WARN_INTERVAL = 600
 
 
 def spreadsheet_id(value):
@@ -181,9 +183,18 @@ def _response_metadata(rows):
     return [(row[0], *row[2:]) if any(cell != "" for cell in row) else () for row in rows]
 
 
+def _chars(rows):
+    return sum(len(str(cell)) for row in rows for cell in row)
+
+
 class SheetsTransport:
     def __init__(self, session, spreadsheet, *, compact=False, report=None, idle_fast=False,
-                 incremental=None):
+                 incremental=None, warn_rows=WARN_ROWS):
+        if type(warn_rows) is not int or not 0 <= warn_rows <= MAX_ROWS:
+            raise ValueError("invalid warning threshold")
+        self.warn_rows = warn_rows
+        self._request_count = self._request_chars = self._response_chars = 0
+        self._warned = None
         self.session = session
         self.compact = compact
         self.report = report
@@ -249,6 +260,8 @@ class SheetsTransport:
         self._poll_cache = None
         request_rows, response_rows_raw = self._read_ranges("Requests!A1:D", "Responses!A1:G")
         responses = responses_from(response_rows_raw)
+        self._measure_requests(request_rows)
+        self._response_chars = _chars(response_rows_raw[1:])
         completed = {rid: response[0] for rid, response in responses.items()}
         requests = self._checked_requests(request_rows, completed, isolate)
         count = len(response_rows_raw) - 1
@@ -264,7 +277,10 @@ class SheetsTransport:
                     values.pop()
             self._idle_signature = self._signature(request_rows, ids, meta)
             self._idle_stats = {"requests": len(requests), "pending": 0,
-                                "response_rows": count, "max_rows": MAX_ROWS}
+                                "response_rows": count, "max_rows": MAX_ROWS,
+                                "request_rows": self._request_count,
+                                "chars": self._request_chars + self._response_chars,
+                                "oldest_pending": None}
         return requests, responses, count
 
     def _incremental_poll(self):
@@ -289,6 +305,7 @@ class SheetsTransport:
             self._poll_cache = None
             raise
         cache.request_rows = requests
+        self._measure_requests(requests)
         return checked, cache.completed, len(meta) - 1
 
     def _unchanged_idle(self):
@@ -324,12 +341,37 @@ class SheetsTransport:
     def _append_response(self, rows):
         cached = self._poll_cache
         self.append("Responses", rows)
+        self._response_chars += _chars(rows)
         # The worker is the sole response writer. These are expected rows, not
         # evidence of present contents: the next poll checks their metadata.
         if cached is not None:
             cached.response_metadata.extend(_response_metadata(rows))
             cached.completed.update((row[0], row[6]) for row in rows)
             self._poll_cache = cached
+
+    def _measure_requests(self, rows):
+        self._request_count = max(0, len(rows) - 1)
+        self._request_chars = _chars(rows[1:])
+
+    def _warn_usage(self):
+        """Warn, with mailbox diagnostics, while a tab is at the row threshold."""
+        if not self.report:
+            return
+        stats = self.last_stats
+        high = bool(self.warn_rows) and max(
+            stats["request_rows"], stats["response_rows"]) >= self.warn_rows
+        now = time.monotonic()
+        if not high:
+            self._warned = None
+            return
+        if self._warned is not None and now - self._warned < WARN_INTERVAL:
+            return
+        self._warned = now
+        self.report(
+            f"Sheets | mailbox | request_rows={stats['request_rows']} "
+            f"response_rows={stats['response_rows']} max_rows={MAX_ROWS} "
+            f"chars={stats['chars']} oldest_pending={stats['oldest_pending'] or '-'}"
+            " | WARNING: nearly full; rotate (--archive-sheets) or use a fresh sheet")
 
     def _answer_quarantined(self, responses):
         """Report each quarantined ID once; answer a still-unanswered one with an ERROR row.
@@ -359,6 +401,7 @@ class SheetsTransport:
         if self._unchanged_idle():
             self.last_stats = dict(self._idle_stats, read_mode="metadata",
                                    read_calls=self._read_calls, read_bytes=self._read_bytes)
+            self._warn_usage()
             return 0
         incremental = self._incremental_poll() if self.incremental else None
         if incremental is None:
@@ -370,12 +413,17 @@ class SheetsTransport:
         read_ms = round((time.monotonic() - started) * 1000)
         size = COMPACT_CHUNK_SIZE if self.compact else CHUNK_SIZE
         count = 0
-        pending = len(set(requests) - set(responses))
+        unresolved = [rid for rid in requests if rid not in responses]  # sheet order
+        pending = len(unresolved)
         self.last_stats = {"requests": len(requests), "pending": pending,
                            "response_rows": existing_rows, "max_rows": MAX_ROWS,
                            "read_mode": "incremental" if incremental is not None else "full",
                            "read_calls": self._read_calls, "read_bytes": self._read_bytes,
-                           "quarantined": sorted(k for k in self.quarantined if k)}
+                           "quarantined": sorted(k for k in self.quarantined if k),
+                           "request_rows": self._request_count,
+                           "chars": self._request_chars + self._response_chars,
+                           "oldest_pending": unresolved[0] if unresolved else None}
+        self._warn_usage()
         for rid, raw in requests.items():
             if rid in responses:
                 continue
@@ -396,7 +444,10 @@ class SheetsTransport:
                             f"read={read_ms}ms rpc={rpc_ms}ms write={write_ms}ms")
             existing_rows += len(rows)
             count += 1
-            self.last_stats.update(pending=pending - count, response_rows=existing_rows)
+            self.last_stats.update(
+                pending=pending - count, response_rows=existing_rows,
+                chars=self._request_chars + self._response_chars,
+                oldest_pending=unresolved[count] if count < pending else None)
             if count >= limit:
                 break
         return count

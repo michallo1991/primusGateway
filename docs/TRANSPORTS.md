@@ -104,6 +104,9 @@ Useful options:
 - `--archive-sheets` — when the mailbox holds more than 200 rows or 60,000
   characters and is idle, move old answered pairs to the local `archive` table
   and delete them from both tabs in one atomic update. The 10 newest pairs stay.
+- `--sheets-warn-rows N` — warn when either tab reaches `N` rows (default 3000
+  of the 4000 limit, `0` disables), repeated every 10 minutes. The warning
+  reports row counts, size in characters and the oldest unresolved request ID. The size of `Responses` is refreshed by full reads.
 - `--compact-sheets` — use larger Unicode response cells (experimental).
 - `--idle-fast-sheets` — legacy idle-only polling that skips historical
   result cells while idle (full audits still occur).

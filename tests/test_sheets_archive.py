@@ -144,6 +144,46 @@ class SheetsArchiveTest(unittest.TestCase):
         self.assertEqual(self.transport.last_stats["read_mode"], "full")
         self.assertEqual(len(self.calls), 4)
 
+    def test_failure_before_rows_move_keeps_them_and_a_retry_succeeds(self):
+        self.answer(4)
+        before = [row[:] for row in self.session.requests], [row[:] for row in self.session.responses]
+        post = self.session.post
+
+        def fail(url, **kwargs):
+            raise TimeoutError("never reached the server")
+
+        self.session.post = fail
+        with self.assertRaises(TimeoutError):
+            self.compact()
+        self.assertEqual((self.session.requests, self.session.responses), before)
+        self.assertEqual(self.transport.poll(self.gateway), 0)
+        self.assertEqual(len(self.calls), 4)
+        self.session.post = post
+        self.assertEqual(self.compact(), 2)
+        self.assertEqual(self.ids(self.session.requests), ["q2", "q3"])
+        self.assertEqual(self.archived(), ["q0", "q1"])  # no duplicate copies
+
+    def test_repeating_a_rotation_changes_nothing(self):
+        self.answer(5)
+        self.assertEqual(self.compact(), 3)
+        before = [row[:] for row in self.session.requests], [row[:] for row in self.session.responses]
+        self.assertEqual(self.compact(), 0)
+        self.assertEqual((self.session.requests, self.session.responses), before)
+        self.assertEqual(len(self.session.batches), 1)
+        self.assertEqual(self.archived(), ["q0", "q1", "q2"])
+
+    def test_multipart_response_reads_back_from_the_archive(self):
+        text = "x" * 30000
+        self.session.requests.append(self.request("big", text))
+        self.answer(2)
+        parts = [row[1] for row in self.session.responses[1:] if row[0] == "big"]
+        self.assertGreater(len(parts), 1)
+        self.assertEqual(self.compact(keep=2), 1)
+        stored = self.gateway.db.execute(
+            "SELECT request,response FROM archive WHERE id='big'").fetchone()
+        self.assertEqual(json.loads(stored[0])["args"]["arguments"], {"n": text})
+        self.assertEqual(stored[1], "".join(parts))
+
     def test_keep_must_leave_a_row(self):
         with self.assertRaises(ValueError):
             self.compact(keep=0)
