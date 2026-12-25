@@ -20,7 +20,9 @@ from .modules import (ModuleManager, discover_modules, instantiate_module,
                       normalize_permissions, parse_module_configs)
 from .plugins import discover_plugins
 from .google_docs import document_id, docs_url, serve
-from .google_sheets import SheetsTransport, spreadsheet_id, create_mailbox
+from .google_sheets import (
+    MAX_ROWS, WARN_ROWS, SheetsTransport, spreadsheet_id, create_mailbox,
+)
 from .google_auth import get_credentials
 from .storage import ensure_private_file
 from .process_lock import process_lock
@@ -80,6 +82,8 @@ def main():
                         help="Archive exact old Docs pairs when the mailbox is large and idle")
     parser.add_argument("--archive-sheets", action="store_true",
                         help="Move old answered Sheets rows to the local journal when the mailbox is large and idle")
+    parser.add_argument("--sheets-warn-rows", type=int, metavar="N",
+                        help="Warn when a Sheets mailbox tab reaches N rows; default 3000, 0 disables")
     parser.add_argument("--readback", action="store_true",
                         help="Mirror large Sheets responses to verified private Docs documents")
     parser.add_argument("--compact-sheets", action="store_true", help="Use larger Unicode response cells (experimental)")
@@ -158,6 +162,11 @@ def main():
         parser.error("Google authentication options require a Google transport")
     if (args.compact_sheets or args.idle_fast_sheets or args.readback or args.archive_sheets) and not (args.sheets or args.create_sheets):
         parser.error("Sheets tuning options require a Sheets transport")
+    if args.sheets_warn_rows is not None:
+        if not (args.sheets or args.create_sheets):
+            parser.error("Sheets tuning options require a Sheets transport")
+        if not 0 <= args.sheets_warn_rows <= MAX_ROWS:
+            parser.error("--sheets-warn-rows must be between 0 and %d" % MAX_ROWS)
     if args.archive_docs and not args.document:
         parser.error("--archive-docs requires a Docs transport")
     if args.create_sheets and not args.oauth_client:
@@ -409,6 +418,8 @@ def main():
                         transport = SheetsTransport(
                             session, args.sheets, compact=args.compact_sheets,
                             idle_fast=args.idle_fast_sheets,
+                            warn_rows=(WARN_ROWS if args.sheets_warn_rows is None
+                                       else args.sheets_warn_rows),
                             report=lambda line: print(line, flush=True))
                         worker = None
                         if args.readback:
