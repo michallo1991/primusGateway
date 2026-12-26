@@ -7,6 +7,10 @@ from .storage import ensure_private_directory
 from . import paths
 
 
+class LockBusy(RuntimeError):
+    """Another local process owns the requested lock."""
+
+
 @contextmanager
 def process_lock(name, root=None):
     root = Path(root) if root is not None else paths.locks()
@@ -26,5 +30,5 @@ def process_lock(name, root=None):
                 import fcntl
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            raise RuntimeError("another local instance already owns this lock") from None
+            raise LockBusy("another local instance already owns this lock") from None
         yield

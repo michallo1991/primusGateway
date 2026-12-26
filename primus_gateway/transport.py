@@ -111,9 +111,12 @@ def serve_loop(
         class RequestException(Exception):
             pass
     try:
-        from google.auth.exceptions import TransportError
+        from google.auth.exceptions import RefreshError, TransportError
+        refresh_errors = (RefreshError,)
+        network_errors = (RequestException, TransportError, RefreshError)
     except ImportError:  # Optional Google dependency.
-        TransportError = ()
+        refresh_errors = ()
+        network_errors = (RequestException,)
 
     schedule = schedule or PollSchedule(now=clock())
     last_report = None
@@ -161,9 +164,10 @@ def serve_loop(
                 raise
             delay = schedule.locked()
             _emit(log, "JOURNAL | local write in progress; retry in %d s" % delay)
-        except (RequestException, TransportError) as exc:
+        except network_errors as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)
-            if once or not retryable_status(status):
+            if (once or not retryable_status(status)
+                    or isinstance(exc, refresh_errors) and not getattr(exc, "retryable", False)):
                 raise
             headers = getattr(getattr(exc, "response", None), "headers", None) or {}
             delay = schedule.failed(status, retry_after(headers))
