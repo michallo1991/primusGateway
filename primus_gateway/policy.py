@@ -52,7 +52,7 @@ def confirm_locally(tool, arguments, *, stop=None, timeout=60):
         root.attributes("-topmost", True)
         frame = ttk.Frame(root, padding=16)
         frame.pack(fill="both", expand=True)
-        ttk.Label(frame, text="Allow this single read-only invocation?", font=("TkDefaultFont", 14, "bold")).pack(anchor="w")
+        ttk.Label(frame, text="Allow this single invocation?", font=("TkDefaultFont", 14, "bold")).pack(anchor="w")
         ttk.Label(frame, text=tool, wraplength=650).pack(anchor="w", pady=6)
         ttk.Label(frame, text="Arguments below are untrusted request data. Review before approving.").pack(anchor="w")
         view = ScrolledText(frame, wrap="word")

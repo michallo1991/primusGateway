@@ -24,7 +24,19 @@ Supported discovery:
 Batch only combines explicitly exposed tools. It is not a transaction;
 report individual errors and never assume all calls succeeded.
 
+Every round is slow, so batch independent calls instead of sending them one
+by one. A result over 32,000 characters arrives as
+`{"paged":{"request_id","part","parts","data",...}}`; request the other parts
+with `{"op":"response.page","args":{"request_id":"unique-id","part":2}}` and
+concatenate the `data` strings.
+
 Use tools.describe before calling an unfamiliar tool. Respect pagination
 and commit SHAs. If the base changes, fetch a new HEAD and restart the
 read. Do not request disallowed paths or attempt to bypass restrictions.
 If document edits or repeated reads are unavailable, say so and stop.
+
+When the gateway exposes `agent.*` tools (the `agent_harness` module), also
+follow [GEM_AGENT.md](GEM_AGENT.md) for workspace inspection, edits,
+command jobs, verification and safety rules. When it exposes `github.*` tools
+(the `github` module), also follow [GEM_GITHUB.md](GEM_GITHUB.md) for issues,
+pull requests and Actions workflows.

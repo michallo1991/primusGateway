@@ -38,10 +38,11 @@ provider.
 ### Trusted
 
 - The local operator who installs packages, creates token files, chooses
-  `--repo` and `--allow` patterns, configures plugins/MCP servers and runs the
-  desktop panel.
-- Local Python code installed by the operator (plugins, MCP stdio processes).
-  These run with the user's OS permissions and are **not sandboxed**.
+  `--repo` and `--allow` patterns, configures modules (`--module-config`),
+  plugins/MCP servers and runs the desktop panel.
+- Local Python code installed or configured by the operator (built-in and
+  installed modules, plugins, MCP stdio processes). These run with the user's
+  OS permissions and are **not sandboxed**.
 - The local filesystem checkout, journal and private data directory.
 
 ### Untrusted or semi-trusted
@@ -68,14 +69,42 @@ provider.
   Replaying an ID with a different body or different credentials returns a
   conflict instead of executing twice. Large responses are paged and bound to
   the token, scope and campaign.
-- **Read-only tool filter:** MCP/plugin tools are exposed only when enabled and
-  read-only by contract; explicit tool policy can further allow, ask or deny
+- **Explicit tool exposure and policy:** tools are exposed only when enabled by
+  their adapter/module; mutating tools must declare `writes_local=True` (REST
+  requires a `write` token). Explicit policy can further allow, ask or deny
   each exact tool name. `ask` requires a local confirmation dialog unless
   approval is unavailable, in which case the call fails closed.
-- **Git plugin boundary:** only committed `HEAD` content is exposed; working
+- **Module permissions and configuration:** declared module permissions must be
+  granted by the operator before loading (or implicitly by the activating
+  built-in `--module-config`/legacy flag). Invalid configuration fails closed
+  and is never echoed in reports. Permissions are activation gates and
+  inventory, not a sandbox.
+- **Git module boundary:** only committed `HEAD` content is exposed; working
   tree changes, remotes, credentials, Git writes and history rewriting are not
-  exposed. Paths must match explicit `--allow` patterns; private key-like
-  files are excluded by the built-in rules.
+  exposed. Paths must match explicit `--allow`/repository patterns; private
+  key-like files are excluded by the built-in rules.
+- **Agent harness guardrails:** `agent_harness` exposes file and command tools
+  only for operator-configured workspaces (`--module-config
+  agent_harness=@FILE`). Requests select workspace aliases and relative paths,
+  never absolute roots; symlinks, traversal and blocked secret filenames are
+  denied; writes require `write` patterns; command `argv[0]` must be in the
+  configured `commands` allowlist unless an explicit shell prefix is enabled;
+  job output is bounded and filtered environment variables omit likely
+  secrets. These are guardrails, not a sandbox: configured commands run with
+  the gateway user's OS permissions and may touch files/networks the file
+  tools cannot. See `AGENT_HARNESS.md`.
+- **GitHub module guardrails:** `github` exposes issues/PRs/Actions only for
+  locally configured repository aliases; request arguments never supply a URL,
+  host or token. Write tools exist only for repositories with `write: true` and
+  require a configured credential; `repository.write` is a separate permission.
+  Tokens live only in the OS credential store behind a reference bound to the
+  API URL (no plaintext/env/argv fallback). The API destination is validated
+  locally (HTTPS except literal loopback), normal requests never follow
+  redirects, job-log redirects are limited to trusted GitHub log hosts with
+  `Authorization` dropped cross-host, responses are size-bounded and write
+  calls are not automatically replayed. Issue/PR text and logs are untrusted
+  data. The configured token's real GitHub permissions still apply; see
+  `GITHUB_MODULE.md`.
 - **Schema validation:** tool arguments are validated against a bounded JSON
   Schema subset; unsupported schema keywords fail closed instead of being
   silently ignored.
@@ -99,8 +128,21 @@ provider.
   changing the exposed tool set is a new trust boundary.
 - Do not pass secrets in MCP command arguments, profile names, tool arguments
   or URLs. Command-line arguments can be visible to other local processes.
-- Treat plugins and MCP servers as local code: install only reviewed packages
-  and binaries.
+- Treat modules, plugins and MCP servers as local code: install/configure only
+  reviewed packages, binaries and commands.
+- Prefer `agent_harness` workspaces with `tasks`: changes stay on a separate
+  branch and worktree until you review and merge them. Configured checks still
+  execute model-written code with your OS permissions.
+- Keep `agent_harness` configuration outside every exposed workspace, choose
+  narrow workspace roots/patterns and minimal command allowlists, and grant
+  `process.exec` only when command execution is intended. A configured shell or
+  command is not sandboxed.
+- For `github`, use a dedicated fine-grained PAT limited to selected
+  repositories and minimal issues/pull-requests/actions permissions. Store it
+  only through `python -m primus_gateway.github.credentials store` (OS keyring),
+  keep read-only repos at `write: false`, and review what write tools can do.
+- Treat issues, PR comments and Actions logs as untrusted input; never paste
+  tokens or private campaign data into GitHub comments/issues.
 - Do not expose the REST/MCP listener directly to the public internet. Use
   loopback plus a trusted TLS tunnel/connector if remote access is required.
 - On Linux, ensure the keyring Secret Service is unlocked before starting a
@@ -114,7 +156,12 @@ provider.
   The gateway filters tools based on them, but the configured server remains
   arbitrary local code.
 - Timeouts limit waiting time; they do not sandbox or guarantee termination of
-  descendants spawned by a trusted MCP server or plugin.
+  descendants spawned by a trusted MCP server, module, plugin or agent command.
+  Agent harness jobs and output live in memory for the gateway process lifetime;
+  a restart loses old job handles, and graceful shutdown attempts to terminate
+  active process trees.
+- Agent harness filename exclusions and environment filtering are best-effort
+  guardrails, not a secret scanner or OS sandbox.
 - The journal is local and not encrypted at rest; protect the OS account and
   data directory.
 - Google Docs/Sheets mailboxes are trusted transport channels, not

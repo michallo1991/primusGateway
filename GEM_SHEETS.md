@@ -29,7 +29,43 @@ Examples of universal gateway requests (one row each):
 | test-a3 | tools.describe | {"tool":"git.head"} | PENDING |
 | test-a4 | tools.call | {"tool":"git.head","arguments":{}} | PENDING |
 
+## Spend fewer rounds
+
+Every mailbox round is slow. Put as much as possible into each one.
+
+- **Batch** up to 8 tool calls in one row with operation `tools.batch`:
+
+  | ID | Operation | Arguments | Status |
+  | --- | --- | --- | --- |
+  | test-a5 | tools.batch | {"calls":[{"tool":"git.head","arguments":{}},{"tool":"git.log","arguments":{}}]} | PENDING |
+
+  The result is `{"result":{"results":[...]}}`, one entry per call in the same
+  order, each with its own `result` or `error`. A batch is not a transaction,
+  so check every entry and do not batch calls that depend on each other's
+  output.
+- **Append several rows** in one write when you need separate IDs. The worker
+  answers up to four per polling cycle.
+- **Reuse what you already read** in this chat: tool lists, schemas and
+  unchanged files.
+
+## Paged results
+
+A very large result (over 100,000 characters unless the operator changed it)
+arrives as `{"result":{"paged":{"request_id":...,"part":1,"parts":N,
+"sha256":...,"data":"..."}}}`. This is separate from the Part/Parts columns:
+first reassemble the sheet rows as above, then request pages 2..N with
+operation `response.page`, for example
+`{"request_id":"test-a5","part":2}` (several rows at once are fine).
+Concatenate the `data` strings in page order; the joined text is the JSON of the
+original response. If you only need part of it, ask for less instead.
+
 Use fresh IDs for subsequent calls. Tool discovery is specific to the
 universal gateway; campaign adapters provide their own operation catalog.
 If Gemini cannot append or re-read the existing spreadsheet reliably,
 stop rather than pretending the operation succeeded.
+
+When the gateway exposes `agent.*` tools (the `agent_harness` module), also
+follow [GEM_AGENT.md](GEM_AGENT.md) for workspace inspection, edits,
+command jobs, verification and safety rules. When it exposes `github.*` tools
+(the `github` module), also follow [GEM_GITHUB.md](GEM_GITHUB.md) for issues,
+pull requests and Actions workflows.

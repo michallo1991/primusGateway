@@ -8,14 +8,22 @@ from pathlib import Path
 import stat
 import sys
 
-from . import VERSION_LABEL, __version__, paths
-from .core import Gateway, Registry, encode
+from . import VERSION_LABEL, __version__, paths, worktrees
+from .builtin_modules import (BUILTIN_MODULE_NAMES, CONFIGURABLE_BUILTIN_MODULES,
+                              AgentHarnessModule, GitModule, GitHubModule,
+                              LegacyPluginModule, MCPModule, SillyTavernLiveModule,
+                              SillyTavernModule, github_permissions,
+                              harness_permissions, mcp_permissions)
+from .core import MAX_RESPONSE, RESPONSE_CEILING, Gateway, Registry, encode
 from .diagnostics import diagnose, ready as installation_ready
-from .git_plugin import GitPlugin
-from .mcp_config import MCPPool, combined_servers, parse_server
-from .plugins import discover_plugins, load_plugins
+from .mcp_config import combined_servers, parse_server
+from .modules import (ModuleManager, discover_modules, instantiate_module,
+                      normalize_permissions, parse_module_configs)
+from .plugins import discover_plugins
 from .google_docs import document_id, docs_url, serve
-from .google_sheets import SheetsTransport, spreadsheet_id, create_mailbox
+from .google_sheets import (
+    MAX_ROWS, PAGING_THRESHOLD, WARN_ROWS, SheetsTransport, spreadsheet_id, create_mailbox,
+)
 from .google_auth import get_credentials
 from .storage import ensure_private_file
 from .process_lock import process_lock
@@ -40,6 +48,8 @@ def main(argv=None, *, report=None, reconnect=False):
     parser.add_argument("--repo", type=Path)
     parser.add_argument("--allow", action="append", default=[],
                         help="Allowed committed path pattern; repeatable")
+    parser.add_argument("--worktree", action="append", default=[], metavar="[ALIAS=]BRANCH_OR_FOLDER",
+                        help="Serve an existing Git worktree instead of the configured checkout")
     parser.add_argument("--database", type=Path,
                         default=paths.database())
     transport = parser.add_mutually_exclusive_group()
@@ -71,6 +81,13 @@ def main(argv=None, *, report=None, reconnect=False):
                         help="Use bounded adaptive polling instead of a fixed 3 s interval")
     parser.add_argument("--archive-docs", action="store_true",
                         help="Archive exact old Docs pairs when the mailbox is large and idle")
+    parser.add_argument("--archive-sheets", action="store_true",
+                        help="Move old answered Sheets rows to the local journal when the mailbox is large and idle")
+    parser.add_argument("--sheets-warn-rows", type=int, metavar="N",
+                        help="Warn when a Sheets mailbox tab reaches N rows; default 3000, 0 disables")
+    parser.add_argument("--sheets-max-response", type=int, metavar="BYTES",
+                        help="Page Sheets responses above this size; default %d, %d-%d"
+                        % (PAGING_THRESHOLD, MAX_RESPONSE, RESPONSE_CEILING))
     parser.add_argument("--readback", action="store_true",
                         help="Mirror large Sheets responses to verified private Docs documents")
     parser.add_argument("--compact-sheets", action="store_true", help="Use larger Unicode response cells (experimental)")
@@ -88,9 +105,21 @@ def main(argv=None, *, report=None, reconnect=False):
                         help="Let write-scoped tokens create and append SillyTavern-format chats under <st-library>/chats")
     parser.add_argument("--tool-policy", help="Exact-name JSON object: allow, ask or deny; unlisted tools denied")
     parser.add_argument("--local-approval", action="store_true", help="Open a local approval window for ask tools")
+    parser.add_argument("--module", action="append", default=[],
+                        help="Enable an installed primus_gateway.modules entry point; repeatable")
+    parser.add_argument("--module-config", action="append", default=[], metavar="NAME=JSON",
+                        help="JSON object configuration for --module NAME; repeatable")
+    parser.add_argument("--grant-permission", action="append", default=[], metavar="PERM",
+                        help="Grant a module permission name; repeatable")
+    parser.add_argument("--disable-module", action="append", default=[], metavar="NAME",
+                        help="Disable a built-in, plugin or module by name; repeatable")
     discovery = parser.add_mutually_exclusive_group()
     discovery.add_argument("--list-tools", action="store_true", help="Inspect locally configured tool names and permissions, without Google access")
     discovery.add_argument("--list-tools-json", action="store_true", help="Machine-readable local tool inventory; no Google access or journal")
+    discovery.add_argument("--list-modules", action="store_true",
+                           help="Inspect configured modules and their status, without Google access")
+    discovery.add_argument("--list-modules-json", action="store_true",
+                           help="Machine-readable module status report; no Google access or journal")
     parser.add_argument("--list-plugins", action="store_true",
                         help="List installed plugin entry points and exit")
     args = parser.parse_args(argv)
@@ -112,15 +141,42 @@ def main(argv=None, *, report=None, reconnect=False):
         parser.error('invalid --tool-policy JSON')
     if args.local_approval and policy is None:
         parser.error('--local-approval requires --tool-policy')
+    try:
+        module_configs = parse_module_configs(args.module_config)
+    except (ValueError, RecursionError):
+        parser.error("--module-config must be NAME=JSON with a JSON object")
+    if len(args.module) != len(set(args.module)):
+        parser.error("duplicate --module selection")
+    if set(module_configs) - set(args.module) - CONFIGURABLE_BUILTIN_MODULES:
+        parser.error("--module-config requires the matching --module (or a configurable built-in module name)")
+    if len(args.plugin) != len(set(args.plugin)):
+        parser.error("could not load the explicitly selected plugin")
+    try:
+        granted_permissions = set(normalize_permissions(args.grant_permission))
+    except ValueError:
+        parser.error("invalid --grant-permission")
+    local_discovery = (args.list_tools or args.list_tools_json
+                       or args.list_modules or args.list_modules_json)
     google_transport = bool(args.document or args.sheets or args.create_sheets)
-    if (args.list_tools or args.list_tools_json) and google_transport:
+    if local_discovery and google_transport:
         parser.error("local discovery does not accept a Google transport")
     if google_transport and (bool(args.key) == bool(args.oauth_client)):
         parser.error("Google transport requires exactly one of --key or --oauth-client")
     if not google_transport and (args.key or args.oauth_client or args.token_file):
         parser.error("Google authentication options require a Google transport")
-    if (args.compact_sheets or args.idle_fast_sheets or args.readback) and not (args.sheets or args.create_sheets):
+    if (args.compact_sheets or args.idle_fast_sheets or args.readback or args.archive_sheets) and not (args.sheets or args.create_sheets):
         parser.error("Sheets tuning options require a Sheets transport")
+    if args.sheets_warn_rows is not None:
+        if not (args.sheets or args.create_sheets):
+            parser.error("Sheets tuning options require a Sheets transport")
+        if not 0 <= args.sheets_warn_rows <= MAX_ROWS:
+            parser.error("--sheets-warn-rows must be between 0 and %d" % MAX_ROWS)
+    if args.sheets_max_response is not None:
+        if not (args.sheets or args.create_sheets):
+            parser.error("Sheets tuning options require a Sheets transport")
+        if not MAX_RESPONSE <= args.sheets_max_response <= RESPONSE_CEILING:
+            parser.error("--sheets-max-response must be between %d and %d"
+                         % (MAX_RESPONSE, RESPONSE_CEILING))
     if args.archive_docs and not args.document:
         parser.error("--archive-docs requires a Docs transport")
     if args.create_sheets and not args.oauth_client:
@@ -154,8 +210,15 @@ def main(argv=None, *, report=None, reconnect=False):
         parser.error("invalid MCP server configuration or duplicate server label")
 
     repo_root = args.repo.resolve(strict=True) if args.repo else None
+    if repo_root and "git" in module_configs:
+        parser.error("use either --repo/--allow or --module-config git, not both")
+    if args.worktree:
+        try:
+            repo_root, module_configs = worktrees.apply(args.worktree, repo_root, module_configs)
+        except ValueError as exc:
+            parser.error(str(exc))
     database = args.database.expanduser().resolve()
-    if repo_root and database.is_relative_to(repo_root) and not (args.list_tools or args.list_tools_json):
+    if repo_root and database.is_relative_to(repo_root) and not local_discovery:
         parser.error("keep the journal outside the exposed repository")
 
     key = None
@@ -199,29 +262,110 @@ def main(argv=None, *, report=None, reconnect=False):
     stop = args.stop_file.exists if args.stop_file else None
     approve = (lambda tool, arguments: confirm_locally(tool, arguments, stop=stop)) if args.local_approval else None
     registry = Registry(policy=policy, approve=approve)
-    if repo_root:
-        GitPlugin(repo_root, args.allow).register(registry)
+    available_modules = discover_modules()
+    disabled = set(args.disable_module)
+    known_module_names = set(BUILTIN_MODULE_NAMES) | set(args.plugin) | set(available_modules)
+    for name in disabled:
+        if name not in known_module_names:
+            parser.error("unknown module to disable: " + str(name)[:64])
+    # Legacy activation flags keep their old opt-in meaning and implicitly
+    # grant the permissions declared by the module they activate. New
+    # --module entries require explicit --grant-permission for any declared
+    # permission (a module without permissions needs no grant).
+    if repo_root or "git" in module_configs:
+        granted_permissions.update(GitModule.permissions)
     if args.st_library:
-        from .st_headless import SillyTavernHeadless
-        try:
-            SillyTavernHeadless(args.st_library, chats=args.st_chats).register(registry)
-        except ValueError:
-            parser.error("SillyTavern library directory does not exist")
+        granted_permissions.update(SillyTavernModule.permissions if args.st_chats
+                                   else ("library.read",))
+    if servers:
+        granted_permissions.update(mcp_permissions(servers))
     if args.plugin:
+        granted_permissions.add("plugin.execute")
+    live_config = module_configs.get("sillytavern_live")
+    if isinstance(live_config, dict):
+        granted_permissions.add("sillytavern.control")
+        if live_config.get("allow_generation") is True:
+            granted_permissions.add("sillytavern.generate")
+    agent_config = module_configs.get("agent_harness")
+    if isinstance(agent_config, dict):
+        granted_permissions.update(harness_permissions(agent_config))
+    github_config = module_configs.get("github")
+    if isinstance(github_config, dict):
+        granted_permissions.update(github_permissions(github_config))
+    manager = ModuleManager(registry, permissions=granted_permissions)
+    if repo_root:
+        git_config = {"repo": str(repo_root), "allow": list(args.allow)}
+    else:
+        git_config = module_configs.get("git", {})
+    manager.add(
+        GitModule(), git_config,
+        enabled=(bool(repo_root) or "git" in module_configs) and "git" not in disabled,
+        source="builtin")
+    manager.add(
+        SillyTavernModule(),
+        {"library": str(args.st_library), "chats": bool(args.st_chats)} if args.st_library else {},
+        enabled=bool(args.st_library) and "sillytavern" not in disabled, source="builtin")
+    manager.add(
+        MCPModule(), {"servers": servers} if servers else {},
+        enabled=bool(servers) and "mcp" not in disabled, source="builtin")
+    manager.add(
+        SillyTavernLiveModule(), live_config if isinstance(live_config, dict) else {},
+        enabled="sillytavern_live" in module_configs and "sillytavern_live" not in disabled,
+        source="builtin")
+    manager.add(
+        AgentHarnessModule(), agent_config if isinstance(agent_config, dict) else {},
+        enabled="agent_harness" in module_configs and "agent_harness" not in disabled,
+        source="builtin")
+    manager.add(
+        GitHubModule(), github_config if isinstance(github_config, dict) else {},
+        enabled="github" in module_configs and "github" not in disabled,
+        source="builtin")
+    if args.plugin:
+        available_plugins = discover_plugins()
+        for name in args.plugin:
+            entry = available_plugins.get(name)
+            if entry is None:
+                parser.error("could not load the explicitly selected plugin")
+            try:
+                manager.add(LegacyPluginModule(name, entry), config={},
+                            enabled=name not in disabled, source="plugin")
+            except ValueError:
+                parser.error("could not load the explicitly selected plugin")
+    for name in args.module:
+        entry = available_modules.get(name)
+        if entry is None:
+            parser.error("module is not installed: " + name)
         try:
-            load_plugins(registry, args.plugin)
+            module = instantiate_module(entry.load())
+            if module.name != name:
+                raise ValueError("module name must match its entry point name")
+            manager.add(module, module_configs.get(name, {}),
+                        enabled=name not in disabled, source="installed")
         except Exception:
-            parser.error("could not load the explicitly selected plugin")
-
-    pool = MCPPool(servers)
-    try:
-        pool.start(registry)
-    except Exception:
-        parser.error("could not initialize all configured MCP servers")
+            if name not in manager:
+                manager.add_unavailable(name, "module_load_failed",
+                                        enabled=name not in disabled, source="installed")
+            elif name not in disabled:
+                parser.error("duplicate module name: " + name)
+    manager.load()
+    for row in manager.report():
+        if row["status"] == "failed":
+            print("module " + row["name"] + " unavailable: " + row["error"],
+                  file=sys.stderr, flush=True)
 
     gateway = None
     mailbox_lock = ExitStack()
     try:
+        if args.list_modules_json:
+            print(encode(manager.report()), flush=True)
+            return
+        if args.list_modules:
+            for row in manager.report():
+                line = row["name"] + " = " + row["status"]
+                if row["error"]:
+                    line += " (" + row["error"] + ")"
+                print(line)
+            return
         if args.list_tools_json:
             from .tool_inventory import inventory
             print(encode(inventory(registry)), flush=True)
@@ -240,6 +384,16 @@ def main(argv=None, *, report=None, reconnect=False):
             scope_fields.append({'mcp_servers': extras})
         if policy is not None:
             scope_fields.append({'tool_policy': policy})
+        if (args.module or args.module_config or args.disable_module
+                or args.grant_permission):
+            # New module-control flags add a new scope component; existing
+            # invocations keep the exact historical journal fingerprint.
+            scope_fields.append({'module_control': {
+                'module': sorted(args.module),
+                'module_config': module_configs,
+                'disable_module': sorted(args.disable_module),
+                'grant_permission': sorted(args.grant_permission),
+            }})
         scope = encode(scope_fields)
         fingerprint = hashlib.sha256(scope.encode()).hexdigest()
         if google_transport:
@@ -290,20 +444,39 @@ def main(argv=None, *, report=None, reconnect=False):
                 channel = ("sheets:" + args.sheets if args.sheets else "docs:" + args.document) + ":" + fingerprint
                 if stop and stop():
                     return
-                gateway = Gateway(registry, database, channel)
+                max_response = MAX_RESPONSE
+                if args.sheets:
+                    max_response = args.sheets_max_response or PAGING_THRESHOLD
+                gateway = Gateway(registry, database, channel, max_response=max_response)
                 log("Worker started; mailbox lock acquired.")
                 schedule = PollSchedule(adaptive=args.adaptive_poll)
                 if args.sheets:
-                    transport = SheetsTransport(session, args.sheets, compact=args.compact_sheets,
-                                                idle_fast=args.idle_fast_sheets, report=log)
+                    transport = SheetsTransport(
+                        session, args.sheets, compact=args.compact_sheets,
+                        idle_fast=args.idle_fast_sheets,
+                        warn_rows=(WARN_ROWS if args.sheets_warn_rows is None
+                                   else args.sheets_warn_rows),
+                        report=log)
                     worker = None
                     if args.readback:
                         from .readback import Worker
                         worker = Worker(gateway.db, gateway.channel, session, report=log,
                                         sheet_id=args.sheets)
-                    result = transport.serve(gateway, once=args.once, stop=stop, reload=reload,
-                                             log=log, schedule=schedule,
-                                             on_idle=worker.flush if worker else None)
+                    archive = None
+                    if args.archive_sheets:
+                        from .archive import sheets_archiver
+                        archive = sheets_archiver(transport, gateway.db, gateway.channel, report=log)
+                        # A mailbox that is already full stops the first poll,
+                        # before any idle cycle could rotate it.
+                        try:
+                            archive()
+                        except Exception as exc:
+                            log("MAINTENANCE | " + type(exc).__name__)
+                    jobs = [job for job in (worker.flush if worker else None, archive) if job]
+                    result = transport.serve(
+                        gateway, once=args.once, stop=stop, reload=reload, log=log,
+                        schedule=schedule,
+                        on_idle=(lambda: [job() for job in jobs]) if jobs else None)
                 else:
                     archive = None
                     if args.archive_docs:
@@ -346,7 +519,7 @@ def main(argv=None, *, report=None, reconnect=False):
         try:
             if gateway:
                 gateway.close()
-            pool.close()
+            manager.close()
         finally:
             mailbox_lock.close()
 

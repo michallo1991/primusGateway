@@ -98,9 +98,19 @@ a bad request row is quarantined with an `ERROR` response (`0.5.2+`).
 
 Useful options:
 
+- `--sheets-max-response N` — page a response only above `N` bytes (default
+  100,000, range 32,000–1,000,000). Other transports page at 32,000. Larger
+  values need fewer `response.page` rounds but make the model read longer cell
+  runs; lower it if the model loses or truncates parts.
 - `--readback` — mirror responses larger than 12,000 characters into a fresh
   private Docs document, verify the full payload by reading it back, and cache
   only the document link in SQLite. Creation is best-effort between polls.
+- `--archive-sheets` — when the mailbox holds more than 200 rows or 60,000
+  characters and is idle, move old answered pairs to the local `archive` table
+  and delete them from both tabs in one atomic update. The 10 newest pairs stay.
+- `--sheets-warn-rows N` — warn when either tab reaches `N` rows (default 3000
+  of the 4000 limit, `0` disables), repeated every 10 minutes. The warning
+  reports row counts, size in characters and the oldest unresolved request ID. The size of `Responses` is refreshed by full reads.
 - `--compact-sheets` — use larger Unicode response cells (experimental).
 - `--idle-fast-sheets` — legacy idle-only polling that skips historical
   result cells while idle (full audits still occur).
@@ -113,8 +123,15 @@ Useful options:
 `0.5.4+` uses incremental polling by default: full validation at startup and on
 the first poll after each 30-second audit interval, metadata/ID/hash checks in
 between, and a full read after any uncertainty. `snapshot()` still validates
-the full payload. There is no automatic Sheets rotation; reserve row space or
-rotate to a fresh sheet for a new configuration/permission set.
+the full payload.
+
+Sheets rotation is opt-in (`--archive-sheets`); without it, reserve row space or
+rotate to a fresh sheet. Only pairs with a completed receipt in the local journal
+are removed, so appending an archived ID again replays its receipt without
+running the tool. The model can no longer read archived responses from the
+sheet. Do not sort or delete mailbox rows by hand while the worker runs. Receipts
+belong to one configuration: rotate to a fresh sheet for a new
+configuration/permission set, as rows from the old one are never archived.
 
 ## REST (local HTTP API)
 
@@ -143,7 +160,7 @@ needs `write`.
 Send `Authorization: Bearer TOKEN`. `Idempotency-Key` (1–64 chars
 `A-Za-z0-9_-`) maps to journal request ID; replays return the stored response
 and the same key with a different body/credentials returns 409/conflict.
-Request bodies are capped at 16,000 characters; oversized bodies are rejected
+Request bodies are capped at 48,000 bytes; oversized bodies are rejected
 before the journal. Responses larger than 32,000 bytes are paged: the reply is
 `{"paged":{"request_id","part","parts","sha256","data"}}`; fetch parts 2..parts
 with the same token and read-scope tool `gateway.response_page` (MCP:
@@ -167,12 +184,16 @@ leak.
 | Status | Codes |
 | --- | --- |
 | 400 | `invalid_request` |
-| 403 | `approval_required`, `approval_denied`, `path_denied`, token lacks scope |
-| 404 | `tool_unavailable`, `unknown_request`, `not_found`, `path_unavailable` |
-| 409 | `request_id_conflict`, `outcome_unknown`, `base_changed`, `base_not_ancestor`, `count_mismatch`, `chat_card_mismatch` |
+| 401 | `github_auth_failed` |
+| 403 | `approval_required`, `approval_denied`, `path_denied`, `command_not_allowed`, `shell_not_allowed`, `repository_read_only`, `github_auth_required`, `github_forbidden`, token lacks scope |
+| 404 | `tool_unavailable`, `unknown_request`, `not_found`, `path_unavailable`, `workspace_not_found`, `path_not_found`, `job_not_found`, `repository_not_found`, `github_not_found` |
+| 409 | `request_id_conflict`, `outcome_unknown`, `base_changed`, `base_not_ancestor`, `count_mismatch`, `chat_card_mismatch`, `file_changed`, `github_conflict` |
 | 413 | `request_too_large` |
-| 422 | `invalid_arguments`, `not_text`, `commit_sha_required`, `too_many_paths`, `file_too_large`, `diff_too_large`, `chat_too_large` |
-| 503 | `journal_unavailable`, `retryable_storage_unavailable`, `storage_unavailable` |
+| 422 | `invalid_arguments`, `not_text`, `not_a_file`, `not_a_directory`, `file_exists`, `file_not_found`, `edit_no_match`, `edit_not_unique`, `command_not_found`, `job_limit_reached`, `commit_sha_required`, `too_many_paths`, `file_too_large`, `diff_too_large`, `chat_too_large`, `github_validation_failed`, `github_request_too_large` |
+| 429 | `github_rate_limited` |
+| 502 | `github_redirect_blocked`, `github_protocol_error`, `github_request_failed`, `github_response_too_large` |
+| 503 | `journal_unavailable`, `retryable_storage_unavailable`, `storage_unavailable`, `harness_closed`, `github_auth_unavailable`, `github_unavailable` |
+| 504 | `github_timeout` |
 | 500 | everything else (`tool_failed`, `invalid_tool_schema`, ...) |
 
 `invalid_arguments` is deliberately terse and does not name the offending

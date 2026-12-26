@@ -1,5 +1,11 @@
 # SillyTavern headless mode (alpha)
 
+> This is the Primus **content engine** (`st.*` tools): stateless, no
+> SillyTavern server/UI and no model calls. For experimental control of a
+> **real running SillyTavern frontend** (sessions, native generation, context
+> dry-run), see [SILLYTAVERN_LIVE.md](SILLYTAVERN_LIVE.md) and the separate
+> `sillytavern_live` module (`st.live.*`).
+
 Use SillyTavern content - character cards, World Info/lorebooks, personas, chat
 history - from any client, with no SillyTavern server or browser UI. The gateway
 does the deterministic work; **the connected model (ChatGPT, Gemini, a CLI) is

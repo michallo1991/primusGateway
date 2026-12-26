@@ -22,13 +22,20 @@ does not import campaign code or data from other repositories.
 | `core.py` | RPC envelope validation, durable journal/idempotency, tool registry, bounded JSON Schema validation, batching and paging |
 | `rest.py` | Loopback HTTP REST adapter with Bearer token scopes, `Idempotency-Key`, OpenAPI generation and response paging |
 | `google_docs.py` / `google_sheets.py` / `google_auth.py` | Trusted Google mailbox transports, OAuth/service-account authentication, revision-aware writes |
-| `archive.py` / `readback.py` | Explicit Docs archiving and verified Docs readback for large Sheets responses |
+| `archive.py` / `readback.py` | Explicit Docs/Sheets archiving and verified Docs readback for large Sheets responses |
 | `git_plugin.py` | Read-only committed-HEAD Git tools with path allowlists and secret-file exclusion |
 | `st_headless.py` | Read-only SillyTavern cards/lorebooks/personas and opt-in append-only chat storage |
 | `mcp.py` / `mcp_http.py` / `mcp_config.py` / `mcp_server.py` | MCP clients (stdio and Streamable HTTP), server implementation and configuration |
 | `mcp_secrets.py` | OS keyring-backed Bearer credential references for HTTPS MCP servers |
 | `plugins.py` | Entry-point discovery and explicit plugin loading (`primus_gateway.plugins`) |
+| `modules.py` | Common module contract (`Module`, `ModuleManager`), configuration validation, declared permissions, dependencies and isolated lifecycle |
+| `builtin_modules.py` | Built-in modules (`git`, `sillytavern`, `sillytavern_live`, `mcp`, `agent_harness`, `github`) and legacy plugin wrapper |
+| `agent_harness/` | Local agent harness module (`agent.*`): workspace-scoped file tools, bounded command jobs, in-memory job manager |
+| `github/` | GitHub REST module (`github.*`): issue/PR/Actions tools, bounded stdlib HTTP client, OS-keyring credential references |
+| `git_repositories.py` | Multi-repository read-only Git module with aliases and pagination |
+| `st_live.py` / `st_simulator.py` | Experimental live SillyTavern module (CDP backend and deterministic simulator) |
 | `policy.py` / `tool_inventory.py` | Per-tool allow/ask/deny policy, local approval dialog and discovery inventory |
+| `worktrees.py` | `--worktree`: moves configured checkout roots into an existing Git worktree |
 | `storage.py` / `paths.py` / `process_lock.py` | Private directories/files, default data-home resolution and single-instance locks |
 | `profiles.py` / `desktop.py` | Local desktop profiles and the optional Tk panel |
 | `diagnostics.py` / `tokens.py` | Installation diagnostics and private REST token-file helper |
@@ -53,9 +60,13 @@ does not import campaign code or data from other repositories.
 ## Trust model
 
 The local operator is trusted. Models, tool arguments, repository text and
-mailbox content are data. Remote MCP endpoints, local plugins and MCP stdio
-servers are trusted local code explicitly configured by the operator; they are
-not sandboxed. See [../SECURITY.md](../SECURITY.md) for the complete policy.
+mailbox content are data. Modules, remote MCP endpoints, local plugins and MCP
+stdio servers are trusted local code explicitly configured by the operator;
+they are not sandboxed. Module permissions are activation gates and reporting
+inventory, not isolation. In particular the `agent_harness` module's configured
+commands run with the gateway user's OS permissions, and the `github` module's
+configured token grants its real GitHub permissions to its operations. See
+[../SECURITY.md](../SECURITY.md) for the complete policy.
 
 ## Storage layout
 
@@ -79,6 +90,10 @@ created with `0600`/`0700` permissions and token/key permissions are checked.
 - No campaign-specific state or imports in this repository.
 - Transports share the same journaled `Gateway` core; transport-specific
   behaviour stays in its adapter.
+- Domain features are modules on the `primus_gateway.modules` contract; the
+  core and transports know no domain feature. Module configuration, declared
+  permissions and load lifecycle are reported through `--list-modules` and
+  `system.capabilities`.
 - Fail closed on malformed schemas, uncertain writes, incomplete mailboxes and
   unsupported MCP methods.
 - Documentation is maintained alongside behavior; see

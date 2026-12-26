@@ -37,6 +37,8 @@ def adapter_args(profile):
     if profile["repo"]:
         args += ["--repo", profile["repo"]]
         args += ["--allow=" + pattern for pattern in profile["allow"]]
+        if profile.get("worktree"):
+            args.append("--worktree=" + profile["worktree"])
     args += ["--plugin=" + name for name in profile["plugins"]]
     servers = combined_servers(profile["mcp_command"], profile["mcp_args"], profile["mcp_name"], profile.get("mcp_servers", []))
     if profile["mcp_command"]:

@@ -75,6 +75,26 @@ class SheetsTest(unittest.TestCase):
         self.gateway = Gateway(self.registry, Path(self.temp.name) / "rpc.db", "sheets:abc")
         self.addCleanup(self.gateway.close)
 
+    def test_serve_answers_queued_rows_in_one_cycle_from_one_read(self):
+        for number in range(5):
+            self.session.requests.append(
+                ["q%d" % number, "tools.call",
+                 json.dumps({"tool": "demo.echo", "arguments": {"n": number}}), "PENDING"])
+        self.transport.serve(self.gateway, once=True)
+        self.assertEqual([row[0] for row in self.session.responses[1:]], ["q0", "q1", "q2", "q3"])
+        self.assertEqual((len(self.session.reads), len(self.session.writes)), (1, 4))
+        self.assertEqual(self.transport.last_stats["pending"], 1)
+        self.transport.serve(self.gateway, once=True)
+        self.assertEqual([call["n"] for call in self.calls], [0, 1, 2, 3, 4])
+
+    def test_large_request_accepted_by_the_mailbox_reaches_the_tool(self):
+        text = "\u0105" * 7000  # 42,000 escaped characters
+        self.session.requests.append(
+            ["big", "tools.call", json.dumps({"tool": "demo.echo", "arguments": {"t": text}},
+                                             ensure_ascii=False), "PENDING"])
+        self.assertEqual(self.transport.poll(self.gateway), 1)
+        self.assertEqual(self.calls, [{"t": text}])
+
     def test_round_trip_raw_and_repeated_poll(self):
         self.session.requests.append(["test1", "tools.call",
             '{"tool":"demo.echo","arguments":{"value":"=1+1"}}', "PENDING"])

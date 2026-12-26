@@ -5,7 +5,54 @@ semantic versioning intent while remaining an alpha.
 
 ## Unreleased
 
-Nothing yet.
+### Added
+- Modular gateway architecture: `primus_gateway.modules` (`Module`,
+  `ModuleManager`), `--module`/`--module-config`/`--grant-permission`/
+  `--disable-module`, `--list-modules[-json]`, built-in `git` (single and
+  multi-repository aliases), `sillytavern_live` and `mcp` modules, isolated
+  configuration/permission/lifecycle handling, and legacy plugin wrapping.
+- Built-in `agent_harness` module (`agent.*`): workspace-scoped file listing,
+  reading, searching, writing and exact editing plus bounded in-memory command
+  jobs (`agent.exec`, `agent.jobs`, `agent.job_status`, `agent.job_cancel`),
+  with explicit permissions, path/command allowlists, secret filename blocks
+  and bounded output. Includes `AGENT_HARNESS.md` and `GEM_AGENT.md` workflow
+  instructions for Gemini mailbox chats.
+- `--worktree [ALIAS=]BRANCH_OR_FOLDER`: each gateway can serve its own
+  existing Git worktree from a shared configuration (`--repo`, `git` and
+  `agent_harness`). The desktop panel stores a worktree per profile.
+- `--archive-sheets`: opt-in rotation of old answered Sheets mailbox rows into
+  the local journal database, keeping the 10 newest pairs in the sheet.
+- `--sheets-warn-rows`: warning before the Sheets row limit, with row counts,
+  size and the oldest unresolved request.
+- Agent harness tasks: `agent.apply`, `agent.task_status` and `agent.tasks`.
+  One request applies an all-or-nothing multi-file change to an isolated Git
+  worktree and branch and runs operator-configured checks; `agent.read`,
+  `agent.list` and `agent.search` accept `task`.
+- REST status mapping for agent harness caller errors and module error codes.
+- Built-in `github` module (`github.*`): issues (list/get/comments/create/
+  update/comment/close), pull requests (list/get/files/create/review) and
+  GitHub Actions (runs/run/jobs/job logs, failed-job or full rerun). Read-only
+  by default; write tools require per-repository `write: true` and a configured
+  OS-keyring credential reference. Bounded stdlib HTTP client, trusted-only log
+  redirects, stable error codes, REST status mapping, fake-API tests,
+  `GITHUB_MODULE.md` and `GEM_GITHUB.md`.
+- `primus-gateway-github-auth` / `primus_gateway.github.credentials` helper for
+  storing GitHub API tokens in the OS credential backend.
+
+### Changed
+- The Sheets mailbox pages a response only above 100,000 bytes (was 32,000), so
+  a batch of file reads arrives in one round. `--sheets-max-response` restores
+  the old value or raises it. Other transports are unchanged.
+- Gemini instructions (`GEM*.md`) document `tools.batch`, `response.page` and
+  the `agent.*` arguments, to save mailbox rounds.
+- The RPC request limit is 48,000 bytes (was 16,000) for every transport, equal
+  to what the Sheets mailbox already accepted.
+- The Sheets worker answers up to four queued requests per polling cycle from a
+  single verified read instead of one.
+
+### Documentation
+- README, ARCHITECTURE and SECURITY documentation updated for modules, the
+  agent harness trust model and error statuses.
 
 ## 0.6.0-alpha.3 (`0.6.0a3`) — 2026-12-19
 

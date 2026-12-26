@@ -1,4 +1,9 @@
-# Plugin SDK (alpha)
+# Plugin SDK (alpha, legacy compatibility)
+
+> New extensions should use the common module contract in
+> [MODULES.md](MODULES.md) and the `primus_gateway.modules` entry point group.
+> The `primus_gateway.plugins` contract documented here remains supported for
+> existing plugins and `--plugin NAME` still works unchanged.
 
 A plugin is an installed Python package that publishes an entry point in
 the `primus_gateway.plugins` group. The gateway discovers entry-point
