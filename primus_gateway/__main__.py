@@ -1,5 +1,6 @@
 """Run the local Primus Gateway over stdin, Google Docs/Sheets, REST or MCP."""
 import argparse
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -19,7 +20,7 @@ from .google_auth import get_credentials
 from .storage import ensure_private_file
 from .process_lock import process_lock
 from .policy import parse_policy, confirm_locally
-from .transport import PollSchedule
+from .transport import PollSchedule, serve_loop
 
 
 def _prepare_private_storage(database):
@@ -30,7 +31,7 @@ def _prepare_private_storage(database):
         os.chmod(database, 0o600)
 
 
-def main():
+def main(argv=None, *, report=None, reconnect=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", action="version",
                         version="Primus Gateway " + VERSION_LABEL + " (" + __version__ + ")")
@@ -92,7 +93,7 @@ def main():
     discovery.add_argument("--list-tools-json", action="store_true", help="Machine-readable local tool inventory; no Google access or journal")
     parser.add_argument("--list-plugins", action="store_true",
                         help="List installed plugin entry points and exit")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.diagnose:
         report = diagnose()
         print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
@@ -219,6 +220,7 @@ def main():
         parser.error("could not initialize all configured MCP servers")
 
     gateway = None
+    mailbox_lock = ExitStack()
     try:
         if args.list_tools_json:
             from .tool_inventory import inventory
@@ -249,57 +251,69 @@ def main():
             if args.sheets or args.create_sheets:
                 scopes = ["https://www.googleapis.com/auth/drive.file" if oauth_client
                           else "https://www.googleapis.com/auth/spreadsheets"]
-            try:
-                credentials = get_credentials(
-                    service_account=key, oauth_client=oauth_client, token_file=token_file,
-                    scopes=scopes,
-                )
-            except Exception as exc:
-                parser.error("Google authorization failed (" + type(exc).__name__ + "); check the OAuth client, consent and token cache")
+            stop = args.stop_file.exists if args.stop_file else None
+            reload = args.reload_file.exists if args.reload_file else None
+            if not args.create_sheets:
+                # The worker owns both the token cache and the mailbox before
+                # refreshing credentials or opening a consent window.
+                mailbox_lock.enter_context(process_lock("sheets:" + args.sheets if args.sheets else "docs:" + args.document))
+            if stop and stop():
+                return
+            auth = dict(service_account=key, oauth_client=oauth_client,
+                        token_file=token_file, scopes=scopes)
+            log = report if report is not None else lambda line: print(line, flush=True)
+            if report is not None:
+                credentials = None
+
+                def connect():
+                    nonlocal credentials
+                    credentials = get_credentials(**auth, interactive=reconnect, reconnect=reconnect)
+                    return 0
+
+                # Reuse the polling backoff for failures before the first poll.
+                # Only a successful mailbox read counts as online.
+                serve_loop(connect, once=reconnect,
+                           stop=lambda: credentials is not None or bool(stop and stop()),
+                           log=lambda line: log(line) if not line.startswith("ONLINE") else None)
+                if credentials is None:
+                    return
+            else:
+                try:
+                    credentials = get_credentials(**auth)
+                except Exception as exc:
+                    parser.error("Google authorization failed (" + type(exc).__name__ + "); check the OAuth client, consent and token cache")
             with AuthorizedSession(credentials) as session:
                 if args.create_sheets:
                     args.sheets = create_mailbox(session, args.create_sheets)
                     print("Mailbox: https://docs.google.com/spreadsheets/d/" + args.sheets + "/edit", flush=True)
+                    mailbox_lock.enter_context(process_lock("sheets:" + args.sheets))
                 channel = ("sheets:" + args.sheets if args.sheets else "docs:" + args.document) + ":" + fingerprint
-                stop = args.stop_file.exists if args.stop_file else None
-                reload = args.reload_file.exists if args.reload_file else None
-                with process_lock(("sheets:" + args.sheets) if args.sheets else ("docs:" + args.document)):
-                    if stop and stop():
-                        return
-                    gateway = Gateway(registry, database, channel)
-                    print("Worker started; mailbox lock acquired.", flush=True)
-                    schedule = PollSchedule(adaptive=args.adaptive_poll)
-                    if args.sheets:
-                        transport = SheetsTransport(
-                            session, args.sheets, compact=args.compact_sheets,
-                            idle_fast=args.idle_fast_sheets,
-                            report=lambda line: print(line, flush=True))
-                        worker = None
-                        if args.readback:
-                            from .readback import Worker
-                            worker = Worker(
-                                gateway.db, gateway.channel, session,
-                                report=lambda line: print(line, flush=True),
-                                sheet_id=args.sheets)
-                        result = transport.serve(
-                            gateway, once=args.once, stop=stop, reload=reload,
-                            log=lambda line: print(line, flush=True),
-                            schedule=schedule,
-                            on_idle=worker.flush if worker else None)
-                    else:
-                        archive = None
-                        if args.archive_docs:
-                            from .archive import compact
-                            url = docs_url(args.document)
-                            archive = lambda: compact(
-                                session, url, gateway.db, gateway.channel)
-                        result = serve(
-                            session, args.document, gateway, once=args.once,
-                            stop=stop, reload=reload,
-                            log=lambda line: print(line, flush=True),
-                            schedule=schedule, on_idle=archive)
-                    if result == "reload":
-                        raise SystemExit(75)
+                if stop and stop():
+                    return
+                gateway = Gateway(registry, database, channel)
+                log("Worker started; mailbox lock acquired.")
+                schedule = PollSchedule(adaptive=args.adaptive_poll)
+                if args.sheets:
+                    transport = SheetsTransport(session, args.sheets, compact=args.compact_sheets,
+                                                idle_fast=args.idle_fast_sheets, report=log)
+                    worker = None
+                    if args.readback:
+                        from .readback import Worker
+                        worker = Worker(gateway.db, gateway.channel, session, report=log,
+                                        sheet_id=args.sheets)
+                    result = transport.serve(gateway, once=args.once, stop=stop, reload=reload,
+                                             log=log, schedule=schedule,
+                                             on_idle=worker.flush if worker else None)
+                else:
+                    archive = None
+                    if args.archive_docs:
+                        from .archive import compact
+                        url = docs_url(args.document)
+                        archive = lambda: compact(session, url, gateway.db, gateway.channel)
+                    result = serve(session, args.document, gateway, once=args.once, stop=stop,
+                                   reload=reload, log=log, schedule=schedule, on_idle=archive)
+                if result == "reload":
+                    raise SystemExit(75)
         elif rest_transport:
             from .rest import load_tokens, serve
             try:
@@ -329,9 +343,12 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        if gateway:
-            gateway.close()
-        pool.close()
+        try:
+            if gateway:
+                gateway.close()
+            pool.close()
+        finally:
+            mailbox_lock.close()
 
 
 if __name__ == "__main__":

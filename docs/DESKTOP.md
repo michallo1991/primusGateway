@@ -45,6 +45,24 @@ The status "Worker running" means the local mailbox lock is acquired, not a
 confirmed Google API health check. One desktop instance and one standalone
 worker per mailbox are enforced locally; this is not a distributed lock.
 
+## Start at Windows sign-in
+
+Save and test a profile, then open **Advanced → Start at sign-in** and confirm
+its permissions. The panel registers a per-user Windows startup entry and
+starts the saved profile in the background. Closing the panel leaves that
+worker running. The worker reuses the saved mailbox, OAuth cache and journal
+after sign-in. Existing profiles keep their manual start behavior until you
+enable autostart. Install the package in the Python environment that the
+panel uses, as in the example above.
+
+The background status shows **Online** after Google confirms a mailbox read.
+Transient connection failures retry with backoff, including when credentials
+are refreshed at startup. When consent is required, **Reconnect Google** opens
+the consent flow and resumes the same profile when it completes. Tool rules
+set to **ask** still require local approval. If another worker owns the
+mailbox, stop it and select **Start now**. **Disable autostart** removes the
+startup entry and stops the background worker after its current operation.
+
 ## Per-tool permission policy
 
 Restrict individual tool names with an explicit JSON object, for example:
