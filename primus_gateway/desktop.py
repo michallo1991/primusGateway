@@ -11,6 +11,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
 import webbrowser
 
+from . import autostart
 from .profiles import Profiles, DEFAULT, validate_profile, command_args
 from .plugins import discover_plugins
 from .google_sheets import spreadsheet_id
@@ -204,6 +205,22 @@ class Panel:
         ttk.Label(advanced, text="MCP read-only annotations are advisory. Plugins and MCP servers run "
                   "with your local OS permissions. Do not enter secrets in command arguments.",
                   wraplength=680).pack(anchor="w", pady=6)
+        if os.name == "nt":
+            background = ttk.LabelFrame(advanced, text="Windows background worker", padding=8)
+            background.pack(fill="x", pady=6)
+            self.background_status = tk.StringVar(value="Select a saved profile")
+            ttk.Label(background, textvariable=self.background_status).pack(anchor="w")
+            actions = ttk.Frame(background)
+            actions.pack(fill="x", pady=(6, 0))
+            self.enable_background = ttk.Button(actions, text="Start at sign-in", command=self.start_at_sign_in)
+            self.disable_background = ttk.Button(actions, text="Disable autostart", command=self.stop_at_sign_in)
+            self.resume_background = ttk.Button(actions, text="Start now", command=self.start_background)
+            self.reconnect_background = ttk.Button(actions, text="Reconnect Google",
+                                                   command=lambda: self.start_background(reconnect=True))
+            for button in (self.enable_background, self.disable_background,
+                           self.resume_background, self.reconnect_background):
+                button.pack(side="left", padx=(0, 4))
+            self.refresh_background()
         self.log = tk.Text(diagnostic, state="disabled", wrap="word")
         self.log.pack(fill="both", expand=True)
         buttons = ttk.Frame(body)
@@ -568,6 +585,72 @@ class Panel:
         self.profiles.configure(state="disabled" if value else "readonly")
         self.stop_button.configure(state="normal" if value else "disabled")
 
+    def refresh_background(self):
+        name = self.profile_choice.get()
+        available = bool(name) and name in self.store.list()
+        try:
+            enabled = available and autostart.registered(self.store, name)
+            status = autostart.read_status(self.store, name) if enabled else "stopped"
+        except OSError:
+            self.background_status.set("Could not read Windows autostart status")
+            enabled, available, status = False, False, "stopped"
+        else:
+            message = {
+                "starting": "Starting · waiting for the first mailbox read",
+                "connecting_google": "Waiting for Google consent in your browser",
+                "online": "Online · mailbox read succeeded",
+                "retrying": "Temporarily offline · retrying automatically",
+                "auth_required": "Google authorization required · select Reconnect Google",
+                "mailbox_busy": "Another worker owns the mailbox · stop it, then select Start now",
+                "error": "Could not start · run the profile in the panel to inspect the log",
+            }.get(status, "Autostart enabled · worker stopped" if enabled else "Autostart disabled")
+            self.background_status.set(message if available else "Select a saved profile")
+        idle = status not in {"starting", "connecting_google", "online", "retrying"}
+        for button, ready in ((self.enable_background, available and not enabled),
+                              (self.disable_background, enabled),
+                              (self.resume_background, enabled and idle and status != "auth_required"),
+                              (self.reconnect_background, enabled and status == "auth_required")):
+            button.configure(state="normal" if ready and not self.running else "disabled")
+        self.root.after(1000, self.refresh_background)
+
+    def start_at_sign_in(self):
+        name = self.profile_choice.get()
+        try:
+            profile = self.store.load(name)
+            if not self.confirm_permissions(profile, "Start this saved profile in the background at Windows sign-in?"):
+                return
+            autostart.enable(self.store, name)
+            autostart.launch(self.store, name)
+        except (ValueError, OSError) as exc:
+            messagebox.showerror("Windows autostart", str(exc))
+
+    def stop_at_sign_in(self):
+        try:
+            autostart.disable(self.store, self.profile_choice.get())
+        except (ValueError, OSError) as exc:
+            messagebox.showerror("Windows autostart", str(exc))
+
+    def start_background(self, *, reconnect=False):
+        name = self.profile_choice.get()
+        try:
+            if autostart.registered(self.store, name):
+                autostart.launch(self.store, name, reconnect=reconnect)
+        except (ValueError, OSError) as exc:
+            messagebox.showerror("Windows background worker", str(exc))
+
+    def confirm_permissions(self, profile, prompt):
+        servers = combined_servers(profile["mcp_command"], profile["mcp_args"],
+                                   profile["mcp_name"], profile["mcp_servers"])
+        return messagebox.askyesno("Confirm permissions",
+            "Only use a private mailbox. Every editor can issue requests.\n"
+            "Selected Git paths: " + (", ".join(profile["allow"]) or "none") +
+            ("\nWorktree: " + profile["worktree"] if profile["worktree"] else "") +
+            "\nPlugins: " + (", ".join(profile["plugins"]) or "none") +
+            "\nMCP: " + (", ".join(server["name"] + ": " + server.get("url", server.get("command", ""))
+                                  for server in servers) or "disabled") +
+            "\nTool policy: " + ("legacy read-only" if profile["tool_policy"] is None
+                                 else json.dumps(profile["tool_policy"], sort_keys=True)) + "\n" + prompt)
+
     def start(self, creating=False):
         if self.running:
             return
@@ -575,14 +658,7 @@ class Panel:
             p = validate_profile(self.form(), creating=creating)
             if creating and p["name"] in self.store.list():
                 raise ValueError("use a new profile name for a new mailbox")
-            if not messagebox.askyesno("Confirm permissions",
-                "Only use a private mailbox. Every editor can issue requests.\n"
-                "Selected Git paths: " + (", ".join(p["allow"]) or "none") +
-                ("\nWorktree: " + p["worktree"] if p["worktree"] else "") +
-                "\nPlugins: " + (", ".join(p["plugins"]) or "none") +
-                "\nMCP: " + (", ".join(server["name"] + ": " + server.get("url", server.get("command", "")) for server in combined_servers(p["mcp_command"], p["mcp_args"], p["mcp_name"], p["mcp_servers"])) or "disabled") +
-                "\nTool policy: " + ("legacy read-only" if p["tool_policy"] is None else json.dumps(p["tool_policy"], sort_keys=True)) +
-                "\nContinue with these local permissions?"):
+            if not self.confirm_permissions(p, "Continue with these local permissions?"):
                 return
             if not creating:
                 p = self.store.save(p)

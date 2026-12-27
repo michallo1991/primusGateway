@@ -1,11 +1,16 @@
 """Google credentials for a local desktop installation."""
 import json
 import os
+from functools import partial
 from pathlib import Path
 
 from .storage import ensure_private_directory, ensure_private_file
 
 SCOPES = ["https://www.googleapis.com/auth/documents"]
+
+
+class AuthorizationRequired(RuntimeError):
+    """The OAuth profile needs consent from the local user."""
 
 
 def _private_parent(path):
@@ -39,7 +44,8 @@ def authorized_session(*, service_account=None, oauth_client=None,
     ))
 
 
-def get_credentials(*, service_account=None, oauth_client=None, token_file=None, scopes=None):
+def get_credentials(*, service_account=None, oauth_client=None, token_file=None, scopes=None,
+                    interactive=True, reconnect=False):
     """Load a service account or perform/reuse installed-app OAuth consent."""
     scopes = list(SCOPES if scopes is None else scopes)
     if not scopes:
@@ -75,7 +81,7 @@ def get_credentials(*, service_account=None, oauth_client=None, token_file=None,
     if token_path.is_file():
         ensure_private_file(token_path)
     credentials = None
-    if token_path.is_file():
+    if token_path.is_file() and not reconnect:
         saved = json.loads(token_path.read_text(encoding="utf-8"))
         if set(saved.get("scopes") or []) != set(scopes):
             raise ValueError("token scope mismatch; select a separate token cache")
@@ -83,16 +89,19 @@ def get_credentials(*, service_account=None, oauth_client=None, token_file=None,
 
     if credentials and credentials.expired and credentials.refresh_token:
         try:
-            credentials.refresh(Request())
+            credentials.refresh(partial(Request(), timeout=15))
         except RefreshError as exc:
             if "invalid_grant" not in str(exc).lower():
                 raise
             credentials = None
 
     if not credentials or not credentials.valid:
+        if not interactive:
+            raise AuthorizationRequired("Connect this Google account in the desktop panel")
         flow = InstalledAppFlow.from_client_secrets_file(str(client_path), scopes)
         credentials = flow.run_local_server(
             host="localhost", port=0, open_browser=True,
+            **({"timeout_seconds": 180} if reconnect else {}),
             authorization_prompt_message="Open this URL to authorize Primus Gateway: {url}",
             success_message="Primus Gateway is authorized. You can close this browser tab.",
         )
