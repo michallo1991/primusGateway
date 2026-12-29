@@ -25,7 +25,7 @@ PAGING_THRESHOLD = 100_000
 MAX_ROWS = 4000
 MAX_REQUEST = 48000
 IDLE_AUDIT_SECONDS = 30
-MAX_BATCH = 4
+MAX_BATCH = 8  # requests answered per poll cycle; a full tools.batch fits one round
 WARN_ROWS = 3000  # Per tab, header excluded; 0 disables the warning.
 WARN_INTERVAL = 600
 

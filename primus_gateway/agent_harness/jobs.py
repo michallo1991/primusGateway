@@ -21,9 +21,9 @@ from ..core import ToolError
 MAX_JOBS = 500
 DEFAULT_MAX_JOBS = 100
 MAX_WAIT_SECONDS = 20
-EXEC_OUTPUT_LIMIT = 3500
-JOB_OUTPUT_DEFAULT = 4000
-JOB_OUTPUT_MAX = 8000
+EXEC_OUTPUT_LIMIT = 8000
+JOB_OUTPUT_DEFAULT = 8000
+JOB_OUTPUT_MAX = 16000
 JOB_ID = r"j[0-9a-f]{32}"
 
 _ENV_DENY_TOKENS = frozenset({
@@ -231,26 +231,30 @@ class JobManager:
                 pass
 
     def _worker(self, job, proc, reader, timeout):
-        reason = "exited"
         try:
-            proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            with self._lock:
-                reason = "cancelled" if job["cancel_requested"] else "timeout"
-            _kill_tree(proc)
+            reason = "exited"
             try:
-                proc.wait(timeout=5)
+                proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
-                pass
-        else:
+                with self._lock:
+                    reason = "cancelled" if job["cancel_requested"] else "timeout"
+                _kill_tree(proc)
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+            else:
+                with self._lock:
+                    reason = "cancelled" if job["cancel_requested"] else "exited"
+            reader.join(timeout=5)
             with self._lock:
-                reason = "cancelled" if job["cancel_requested"] else "exited"
-        reader.join(timeout=5)
-        with self._lock:
-            job["status"] = reason
-            job["exit_code"] = proc.returncode
-            job["finished_at"] = time.time()
-            job["proc"] = None
+                job["status"] = reason
+                job["exit_code"] = proc.returncode
+                job["finished_at"] = time.time()
+                job["proc"] = None
+        finally:
+            # Waiters block on this event; always wake them, even on errors.
+            job["done"].set()
 
     # -- public API ------------------------------------------------------
 
@@ -307,6 +311,7 @@ class JobManager:
             "output_truncated": False,
             "tail": tail,
             "cancel_requested": False,
+            "done": threading.Event(),
             "proc": proc,
             "reader": None,
             "worker": None,
@@ -357,7 +362,7 @@ class JobManager:
                 status = job["status"]
             if status != "running" or time.monotonic() >= deadline:
                 return
-            time.sleep(0.03)
+            job["done"].wait(deadline - time.monotonic())
 
     def status(self, job_id, *, offset=0, limit=JOB_OUTPUT_DEFAULT, tail=None):
         self._validate_job_id(job_id)

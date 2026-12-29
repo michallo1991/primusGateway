@@ -31,11 +31,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from . import PROTOCOL, RELEASE
-from .core import MAX_REQUEST, PAGE_TOOL, Gateway, ToolError, encode, unique
+from .core import MAX_BATCH_CALLS, MAX_REQUEST, PAGE_TOOL, Gateway, ToolError, encode, unique
 
 MAX_TOKEN_LENGTH = 256
 MAX_TOOL_NAME_LENGTH = 200
-MAX_BATCH_CALLS = 8
 TOOL_NAME = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+")
 REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 SCOPES = frozenset(("read", "write"))
@@ -388,7 +387,7 @@ class RestGateway:
                     },
                 }},
                 "/api/v1/batch": {"post": {
-                    "summary": "Invoke up to 8 tools in one journaled request",
+                    "summary": f"Invoke up to {MAX_BATCH_CALLS} tools in one journaled request",
                     "requestBody": {"required": True, "content": {"application/json": {
                         "schema": {"type": "object",
                                    "properties": {"calls": {"type": "array",

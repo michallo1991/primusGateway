@@ -19,7 +19,7 @@ Supported discovery:
 - tools.list (optional args {"offset":N,"limit":N}; follow next until null)
 - tools.describe with args {"tool":"NAME"}
 - tools.call with args {"tool":"NAME","arguments":{...}}
-- tools.batch with args {"calls":[{"tool":"NAME","arguments":{...}}]}; at most 8 calls
+- tools.batch with args {"calls":[{"tool":"NAME","arguments":{...}}]}; at most 16 calls
 
 Batch only combines explicitly exposed tools. It is not a transaction;
 report individual errors and never assume all calls succeeded.

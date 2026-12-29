@@ -188,7 +188,7 @@ Content-Type: application/json
 ```
 
 All Git tools are read-only, so a token with the `read` scope is sufficient;
-batches up to 8 calls work through `/api/v1/batch`. Repeating the same
+batches up to 16 calls work through `/api/v1/batch`. Repeating the same
 `Idempotency-Key`/body returns the journaled response.
 
 ### MCP (over the REST listener)

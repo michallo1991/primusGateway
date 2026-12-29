@@ -41,7 +41,7 @@ agentic work on the computer running the Primus Gateway worker through the
 - Before using an unfamiliar tool, call `tools.describe`. The `agent.*` tools in
   the table below need no `tools.describe`. Tool arguments must match the schema
   exactly; unknown arguments fail with `invalid_arguments`.
-- **Batch independent calls** with `tools.batch` (at most 8, one request). Read
+- **Batch independent calls** with `tools.batch` (at most 16, one request). Read
   several files or run several searches together instead of one per round. It is
   not a transaction, so check each entry.
 - Ask for the largest page you will use (`limit`), and follow a tool's `next`
@@ -61,16 +61,16 @@ unavailable whatever this table says.
 | Tool | Arguments |
 | --- | --- |
 | `agent.info` | none |
-| `agent.list` | `workspace`, `path?`, `recursive?`, `limit?` (max 200), `offset?` |
-| `agent.read` | `workspace`, `path`, `offset?`, `limit?` (default 4000, **max 8000**: ask for 8000) |
-| `agent.search` | `workspace`, `query`, `path?`, `case_sensitive?`, `limit?` (default 8, max 50), `offset?` |
+| `agent.list` | `workspace`, `path?`, `recursive?`, `limit?` (default 200: ask for 200), `offset?` |
+| `agent.read` | `workspace`, `path`, `offset?`, `limit?` (default 8000, **max 16000**: ask for 16000) |
+| `agent.search` | `workspace`, `query`, `path?`, `case_sensitive?`, `limit?` (default 25, max 50: ask for 50), `offset?` |
 | `agent.write` | `workspace`, `path`, `content`, `overwrite?`, `expected_sha256?` |
 | `agent.edit` | `workspace`, `path`, `old_text`, `new_text`, `replace_all?`, `expected_sha256?` |
 | `agent.apply` | `workspace`, `task`, `changes`, `message?`, `checks?`, `wait?` (0-20) |
-| `agent.task_status` | `workspace`, `task`, `wait?` (0-20), `offset?`, `limit?` (max 8000) |
+| `agent.task_status` | `workspace`, `task`, `wait?` (0-20), `offset?`, `limit?` (max 16000) |
 | `agent.tasks` | `workspace` |
 | `agent.exec` | `workspace`, `argv` or `command`, `cwd?`, `timeout?`, `wait?` (0-20) |
-| `agent.job_status` | `job_id`, `offset?`, `limit?` (max 8000) |
+| `agent.job_status` | `job_id`, `offset?`, `limit?` (max 16000) |
 | `agent.jobs` | `workspace?`, `limit?` |
 | `agent.job_cancel` | `job_id` |
 
@@ -148,14 +148,14 @@ Use each line as one `tools.call` request argument object, not literal text to
 post verbatim when your mailbox protocol expects a different row format:
 
 - `{"op":"tools.call","args":{"tool":"agent.info","arguments":{}}}`
-- `{"op":"tools.batch","args":{"calls":[{"tool":"agent.search","arguments":{"workspace":"project","query":"def main","limit":50}},{"tool":"agent.read","arguments":{"workspace":"project","path":"src/app.py","limit":8000}}]}}`
+- `{"op":"tools.batch","args":{"calls":[{"tool":"agent.search","arguments":{"workspace":"project","query":"def main","limit":50}},{"tool":"agent.read","arguments":{"workspace":"project","path":"src/app.py","limit":16000}}]}}`
 - `{"op":"tools.call","args":{"tool":"agent.list","arguments":{"workspace":"project","path":"src","limit":50}}}`
 - `{"op":"tools.call","args":{"tool":"agent.search","arguments":{"workspace":"project","query":"TODO","path":"src"}}}`
 - `{"op":"tools.call","args":{"tool":"agent.read","arguments":{"workspace":"project","path":"src/app.py"}}}`
 - `{"op":"tools.call","args":{"tool":"agent.edit","arguments":{"workspace":"project","path":"src/app.py","old_text":"old","new_text":"new","expected_sha256":"<sha256 from agent.read>"}}}`
 - `{"op":"tools.call","args":{"tool":"agent.write","arguments":{"workspace":"project","path":"src/new.py","content":"..."}}}`
 - `{"op":"tools.call","args":{"tool":"agent.exec","arguments":{"workspace":"project","argv":["python","-m","pytest","-q"],"wait":5}}}`
-- `{"op":"tools.call","args":{"tool":"agent.job_status","arguments":{"job_id":"<job_id>","offset":0,"limit":4000}}}`
+- `{"op":"tools.call","args":{"tool":"agent.job_status","arguments":{"job_id":"<job_id>","offset":0,"limit":16000}}}`
 - `{"op":"tools.call","args":{"tool":"agent.job_cancel","arguments":{"job_id":"<job_id>"}}}`
 - `{"op":"tools.call","args":{"tool":"agent.jobs","arguments":{"workspace":"project","limit":20}}}`
 
