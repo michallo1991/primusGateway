@@ -11,6 +11,7 @@ ANSWER = re.compile(r"RESPONSE-([A-Za-z0-9_-]{1,64}):")
 ERROR_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 MAX_REQUEST = 48000  # UTF-8 bytes; same as the Sheets mailbox, below its 50,000-character cell limit
 MAX_RESPONSE = 32000
+MAX_BATCH_CALLS = 16  # tools.batch calls per request; the 48 kB request cap still applies
 PAGE_CHARS = 12000  # encode() is ASCII; worst-case JSON escaping stays well under MAX_RESPONSE
 RESPONSE_CEILING = 1_000_000  # largest max_response a transport may ask for
 PAGE_TOOL = "gateway.response_page"  # public name of op "response.page" in REST/MCP
@@ -393,7 +394,7 @@ class Registry:
                     "next": offset + len(page) if offset + len(page) < len(names) else None}
         if op == "tools.batch" and set(args) == {"calls"}:
             calls = args["calls"]
-            if not isinstance(calls, list) or not 1 <= len(calls) <= 8:
+            if not isinstance(calls, list) or not 1 <= len(calls) <= MAX_BATCH_CALLS:
                 raise ToolError("invalid_arguments")
             results = []
             for call in calls:

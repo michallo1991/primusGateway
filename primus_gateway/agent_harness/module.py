@@ -212,7 +212,7 @@ class AgentHarness:
             arguments.get("path", ""),
             recursive=arguments.get("recursive", False),
             offset=arguments.get("offset", 0),
-            limit=arguments.get("limit", 50),
+            limit=arguments.get("limit", 200),
         )
 
     def _read(self, arguments):
@@ -220,7 +220,7 @@ class AgentHarness:
         return workspace.read_text(
             arguments["path"],
             offset=arguments.get("offset", 0),
-            limit=arguments.get("limit", 4000),
+            limit=arguments.get("limit", 8000),
         )
 
     def _search(self, arguments):
@@ -230,7 +230,7 @@ class AgentHarness:
             path=arguments.get("path", ""),
             case_sensitive=arguments.get("case_sensitive", False),
             offset=arguments.get("offset", 0),
-            limit=arguments.get("limit", 8),
+            limit=arguments.get("limit", 25),
         )
 
     def _write(self, arguments):
@@ -381,7 +381,7 @@ class AgentHarness:
                     **in_task,
                     "path": required_path,
                     "offset": {"type": "integer", "minimum": 0, "maximum": 2000000},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 8000},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 16000},
                 }, ("workspace", "path")),
                 True,
             ),
@@ -470,7 +470,7 @@ class AgentHarness:
                 "agent.job_status",
                 self._job_status,
                 ("Return one job's status, exit_code and bounded output page. offset is "
-                 "a character offset; limit is 1-8000. For a running job next is always "
+                 "a character offset; limit is 1-16000. For a running job next is always "
                  "an integer to poll from (it advances past returned text and stays at "
                  "the current end when no new output exists); for a finished job next is "
                  "null when all stored output has been returned."),
@@ -556,7 +556,7 @@ class AgentHarness:
                     "workspace": workspace_arg,
                     "task": task,
                     "offset": {"type": "integer", "minimum": 0, "maximum": 1000000},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 8000},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 16000},
                     "wait": {"type": "integer", "minimum": 0, "maximum": MAX_WAIT_SECONDS},
                 }, ("workspace", "task")),
                 True,

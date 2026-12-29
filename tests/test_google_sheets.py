@@ -81,10 +81,10 @@ class SheetsTest(unittest.TestCase):
                 ["q%d" % number, "tools.call",
                  json.dumps({"tool": "demo.echo", "arguments": {"n": number}}), "PENDING"])
         self.transport.serve(self.gateway, once=True)
-        self.assertEqual([row[0] for row in self.session.responses[1:]], ["q0", "q1", "q2", "q3"])
-        self.assertEqual((len(self.session.reads), len(self.session.writes)), (1, 4))
-        self.assertEqual(self.transport.last_stats["pending"], 1)
-        self.transport.serve(self.gateway, once=True)
+        self.assertEqual([row[0] for row in self.session.responses[1:]],
+                         ["q0", "q1", "q2", "q3", "q4"])
+        self.assertEqual((len(self.session.reads), len(self.session.writes)), (1, 5))
+        self.assertEqual(self.transport.last_stats["pending"], 0)
         self.assertEqual([call["n"] for call in self.calls], [0, 1, 2, 3, 4])
 
     def test_large_request_accepted_by_the_mailbox_reaches_the_tool(self):

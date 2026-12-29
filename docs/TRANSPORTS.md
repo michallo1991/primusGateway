@@ -25,7 +25,7 @@ Use a new ID for each new request; exact repeats return the stored response.
 separators). Start with specific files, not wildcards.
 
 Built-in operations: `system.ping`, `system.capabilities`, `tools.list`,
-`tools.describe`, `tools.call`, and bounded `tools.batch` (up to eight calls).
+`tools.describe`, `tools.call`, and bounded `tools.batch` (up to sixteen calls).
 The Git plugin exposes `git.head`, `git.tree`, `git.read`, `git.search`,
 `git.log` and `git.diff`, all tied to the current committed `HEAD` where
 allowed by `--repo`/`--allow`.
@@ -155,7 +155,7 @@ needs `write`.
 | GET | `/api/v1/openapi.json` | none | OpenAPI 3.0 document from the live registry |
 | GET | `/api/v1/tools` | read | Tool inventory (`offset`, `limit` up to 50) |
 | POST | `/api/v1/call` | read or write | One call: `{"tool", "arguments"}` |
-| POST | `/api/v1/batch` | read or write | Up to 8 calls in one journaled request |
+| POST | `/api/v1/batch` | read or write | Up to 16 calls in one journaled request |
 
 Send `Authorization: Bearer TOKEN`. `Idempotency-Key` (1–64 chars
 `A-Za-z0-9_-`) maps to journal request ID; replays return the stored response

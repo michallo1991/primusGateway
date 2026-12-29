@@ -240,20 +240,31 @@ class TaskManager:
         self.workspace = workspace
         self.config = workspace.tasks
         self.runs = runs
+        # The gateway process environment and PATH do not change while running,
+        # so the git environment and executable resolve once per manager.
+        self._git_env = None
+        self._git_executable = None
 
     # -- git -------------------------------------------------------------
 
+    def _git_environment(self):
+        if self._git_env is None:
+            env = {key: value for key, value in _safe_env().items()
+                   if not key.upper().startswith("GIT_")}
+            env.update(GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0",
+                       GIT_CONFIG_NOSYSTEM="1",
+                       GIT_CONFIG_GLOBAL=os.devnull, GIT_LITERAL_PATHSPECS="1", LC_ALL="C",
+                       GIT_AUTHOR_NAME="Primus Agent", GIT_AUTHOR_EMAIL="agent@localhost",
+                       GIT_COMMITTER_NAME="Primus Agent", GIT_COMMITTER_EMAIL="agent@localhost")
+            self._git_env = env
+            self._git_executable = _resolve_executable("git", env)
+        return self._git_env
+
     def _run(self, cwd, *args, stdin=None, timeout=60, literal=True):
-        env = {key: value for key, value in _safe_env().items()
-               if not key.upper().startswith("GIT_")}
-        env.update(GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0",
-                   GIT_CONFIG_NOSYSTEM="1",
-                   GIT_CONFIG_GLOBAL=os.devnull, GIT_LITERAL_PATHSPECS="1", LC_ALL="C",
-                   GIT_AUTHOR_NAME="Primus Agent", GIT_AUTHOR_EMAIL="agent@localhost",
-                   GIT_COMMITTER_NAME="Primus Agent", GIT_COMMITTER_EMAIL="agent@localhost")
+        env = dict(self._git_environment())
         if not literal:
-            del env["GIT_LITERAL_PATHSPECS"]
-        git = _resolve_executable("git", env)
+            env.pop("GIT_LITERAL_PATHSPECS", None)
+        git = self._git_executable
         if git is None:
             raise ToolError("git_unavailable")
         command = [git, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",

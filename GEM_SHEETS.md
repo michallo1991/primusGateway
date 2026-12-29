@@ -33,7 +33,7 @@ Examples of universal gateway requests (one row each):
 
 Every mailbox round is slow. Put as much as possible into each one.
 
-- **Batch** up to 8 tool calls in one row with operation `tools.batch`:
+- **Batch** up to 16 tool calls in one row with operation `tools.batch`:
 
   | ID | Operation | Arguments | Status |
   | --- | --- | --- | --- |
