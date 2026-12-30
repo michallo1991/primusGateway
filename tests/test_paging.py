@@ -2,7 +2,7 @@ import hashlib
 import json
 import unittest
 
-from primus_gateway.core import MAX_RESPONSE, Gateway, Registry, encode
+from primus_gateway.core import MAX_RESPONSE, MIN_RESPONSE, Gateway, Registry, encode
 
 
 def call(tool, **arguments):
@@ -86,7 +86,7 @@ class ResponseLimitTest(unittest.TestCase):
         self.assertEqual({"result": result}, json.loads(data))
 
     def test_invalid_limits_are_rejected(self):
-        for value in (MAX_RESPONSE - 1, 1_000_001, 100_000.0, True):
+        for value in (MIN_RESPONSE - 1, 1_000_001, 100_000.0, True):
             with self.assertRaises(ValueError):
                 self.gateway({}, max_response=value)
 
