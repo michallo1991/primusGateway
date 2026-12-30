@@ -277,11 +277,29 @@ def verify(plan, token, *, wait=20.0) -> list[tuple[str, bool, str]]:
             results.append(("your token lists tools", False, type(exc).__name__))
         return results
     finally:
-        process.terminate()
+        if os.name == "nt" and process.poll() is None:
+            # The venv python.exe launcher runs the interpreter as a child, so
+            # terminate() alone can leave the gateway listening after the
+            # launcher exits. Kill the whole process tree instead.
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            try:
+                subprocess.run(
+                    ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, timeout=8, creationflags=flags,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                pass
         try:
             process.wait(timeout=8)
         except subprocess.TimeoutExpired:
-            process.kill()
+            process.terminate()
+            try:
+                process.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=8)
 
 
 # --------------------------------------------------------------------------
