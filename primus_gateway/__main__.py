@@ -14,7 +14,7 @@ from .builtin_modules import (BUILTIN_MODULE_NAMES, CONFIGURABLE_BUILTIN_MODULES
                               LegacyPluginModule, MCPModule, SillyTavernLiveModule,
                               SillyTavernModule, github_permissions,
                               harness_permissions, mcp_permissions)
-from .core import MAX_RESPONSE, RESPONSE_CEILING, Gateway, Registry, encode
+from .core import MAX_RESPONSE, MIN_RESPONSE, RESPONSE_CEILING, Gateway, Registry, encode
 from .diagnostics import diagnose, ready as installation_ready
 from .mcp_config import combined_servers, parse_server
 from .modules import (ModuleManager, discover_modules, instantiate_module,
@@ -88,6 +88,10 @@ def main(argv=None, *, report=None, reconnect=False):
     parser.add_argument("--sheets-max-response", type=int, metavar="BYTES",
                         help="Page Sheets responses above this size; default %d, %d-%d"
                         % (PAGING_THRESHOLD, MAX_RESPONSE, RESPONSE_CEILING))
+    parser.add_argument("--max-response", type=int, metavar="BYTES",
+                        help="Maximum response size in bytes for all transports; "
+                             "default %d, %d-%d" % (MAX_RESPONSE, MIN_RESPONSE, RESPONSE_CEILING),
+                        default=MAX_RESPONSE)
     parser.add_argument("--readback", action="store_true",
                         help="Mirror large Sheets responses to verified private Docs documents")
     parser.add_argument("--compact-sheets", action="store_true", help="Use larger Unicode response cells (experimental)")
@@ -444,9 +448,15 @@ def main(argv=None, *, report=None, reconnect=False):
                 channel = ("sheets:" + args.sheets if args.sheets else "docs:" + args.document) + ":" + fingerprint
                 if stop and stop():
                     return
-                max_response = MAX_RESPONSE
-                if args.sheets:
-                    max_response = args.sheets_max_response or PAGING_THRESHOLD
+                # All transports now share the operator-tunable response limit.
+                max_response = args.max_response
+                if args.sheets and args.sheets_max_response is not None:
+                    # Sheets operators may pick their own paging threshold,
+                    # but it must still fall inside the allowed range.
+                    if not (MIN_RESPONSE <= args.sheets_max_response <= RESPONSE_CEILING):
+                        parser.error("--sheets-max-response must be between %d and %d"
+                                     % (MIN_RESPONSE, RESPONSE_CEILING))
+                    max_response = args.sheets_max_response
                 gateway = Gateway(registry, database, channel, max_response=max_response)
                 log("Worker started; mailbox lock acquired.")
                 schedule = PollSchedule(adaptive=args.adaptive_poll)
