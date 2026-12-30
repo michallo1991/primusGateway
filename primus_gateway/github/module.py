@@ -574,7 +574,7 @@ class GitHubService:
         repo_arg = {"type": "string", "minLength": 1, "maxLength": 32,
                     "pattern": r"^[a-z][a-z0-9_-]{0,31}\Z"}
         number = {"type": "integer", "minimum": 1, "maximum": 1000000000}
-        identifier = {"type": "integer", "minimum": 1, "maximum": 100000000000}
+        identifier = {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
         page = {"type": "integer", "minimum": 1, "maximum": 100}
         limit = {"type": "integer", "minimum": 1, "maximum": 50}
         body = {"type": "string", "maxLength": MAX_BODY_CHARS}

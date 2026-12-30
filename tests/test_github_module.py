@@ -492,7 +492,7 @@ class ReadOperationsTest(GitHubCase):
         self.assertFalse(tail["truncated"])
 
     def test_actions_accept_large_run_and_job_ids(self):
-        run_id, job_id = 19423589722, 51234567890
+        run_id, job_id = 163379339940, 9007199254740991
         self.route(self.git, "GET", f"/repos/octo/widget/actions/runs/{run_id}", 200,
                    {**self.RUN, "id": run_id})
         self.route(self.git, "GET", f"/repos/octo/widget/actions/runs/{run_id}/jobs", 200,
