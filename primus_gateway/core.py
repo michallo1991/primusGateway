@@ -5,6 +5,8 @@ import json
 import math
 import re
 import sqlite3
+import time
+import threading
 
 ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 LINE = re.compile(r"REQUEST-([A-Za-z0-9_-]{1,64}):[ \t]*(.*)")
@@ -12,6 +14,7 @@ ANSWER = re.compile(r"RESPONSE-([A-Za-z0-9_-]{1,64}):")
 ERROR_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 MAX_REQUEST = 48000  # UTF-8 bytes; same as the Sheets mailbox, below its 50,000-character cell limit
 MAX_RESPONSE = 32000
+MIN_RESPONSE = 8000  # smallest allowed max_response (keeps paging functional)
 MAX_BATCH_CALLS = 16  # tools.batch calls per request; the 48 kB request cap still applies
 BATCH_PARALLEL_WORKERS = 8  # bounded pool overlapping independent read-only batch calls
 PAGE_CHARS = 12000  # encode() is ASCII; worst-case JSON escaping stays well under MAX_RESPONSE
@@ -318,13 +321,16 @@ def _finite(value):
 
 
 class Registry:
-    def __init__(self, *, policy=None, approve=None):
+    def __init__(self, *, policy=None, approve=None, cache_ttl=300):
         from .policy import validate_policy
         self.tools = {}
         self.replay_safe = set()  # tools whose handler is itself idempotent per request ID
         self.policy = validate_policy(policy)
         self.approve = approve
         self.module_manager = None  # optional ModuleManager attached by the composition root
+        self.cache_ttl = cache_ttl
+        self._cache = {}  # (tool, args_json) -> (result, timestamp)
+        self._cache_lock = threading.Lock()
 
     def permission(self, name):
         entry = self.tools.get(name)
@@ -425,7 +431,19 @@ class Registry:
                 approved = False
             if approved is not True:
                 raise ToolError("approval_denied")
-        return entry[0](args["arguments"])
+        # --- result cache for read‑only, replay‑safe tools ---
+        if entry[1].get("read_only", False) and args["tool"] in self.replay_safe:
+            cache_key = (args["tool"], json.dumps(args["arguments"], sort_keys=True))
+            with self._cache_lock:
+                cached = self._cache.get(cache_key)
+                if cached and (time.time() - cached[1]) < self.cache_ttl:
+                    return cached[0]
+        result = entry[0](args["arguments"])
+        # store successful result in cache (errors are not cached)
+        if entry[1].get("read_only", False) and args["tool"] in self.replay_safe:
+            with self._cache_lock:
+                self._cache[cache_key] = (result, time.time())
+        return result
 
     def _batch_outcome(self, call):
         try:
@@ -453,15 +471,48 @@ class Registry:
         latency hides behind each other. Every other call stays serialized on
         the caller and starts only after earlier read-only calls finished, so
         reads never race writes and results keep request order.
+
+        Identical read‑only, replay‑safe calls (same tool + arguments) are
+        executed only once; duplicates reuse the first result, reducing the
+        total number of tool invocations.
         """
         parallel = [self._batch_parallel(call) for call in calls]
         if not any(parallel):
             return [self._batch_outcome(call) for call in calls]
+
+        # --- deduplicate read‑only, replay‑safe calls ---
+        # Build a deterministic key for each call that is read‑only and
+        # replay‑safe, so that identical (tool, arguments) pairs collapse.
+        keys = []
+        for call in calls:
+            if self._batch_parallel(call):
+                try:
+                    k = (call["tool"], json.dumps(call["arguments"], sort_keys=True))
+                except Exception:
+                    k = None
+            else:
+                k = None
+            keys.append(k)
+
+        first_idx = {}   # key -> first call index
+        dup_of = {}      # call index -> first index it duplicates
+        for i, k in enumerate(keys):
+            if k is not None:
+                if k in first_idx:
+                    dup_of[i] = first_idx[k]
+                else:
+                    first_idx[k] = i
+
+        dup_indices = set(dup_of.keys())
+
         results = [None] * len(calls)
         pending = []
         pool = ThreadPoolExecutor(max_workers=BATCH_PARALLEL_WORKERS)
         try:
             for index, call in enumerate(calls):
+                if index in dup_indices:
+                    # duplicate – we'll fill it after the first call finishes.
+                    continue
                 if parallel[index]:
                     pending.append((index, pool.submit(self._batch_outcome, call)))
                 else:
@@ -473,6 +524,11 @@ class Registry:
             pool.shutdown(wait=True)
             for slot, future in pending:
                 results[slot] = future.result()
+
+        # Fill duplicate indices with the result of their first occurrence.
+        for dup_idx, first_idx in dup_of.items():
+            results[dup_idx] = results[first_idx]
+
         return results
 
 
@@ -480,7 +536,7 @@ class Gateway:
     def __init__(self, registry, database, channel, *, max_response=MAX_RESPONSE):
         if not isinstance(channel, str) or not channel or len(channel) > 256:
             raise ValueError("channel must be a non-empty string of at most 256 characters")
-        if type(max_response) is not int or not MAX_RESPONSE <= max_response <= RESPONSE_CEILING:
+        if type(max_response) is not int or not MIN_RESPONSE <= max_response <= RESPONSE_CEILING:
             raise ValueError("invalid response limit")
         # A transport that carries larger replies pages later and in larger steps.
         self.max_response = max_response
