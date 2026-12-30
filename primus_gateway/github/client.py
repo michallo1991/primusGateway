@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import http.client
 import json
+import select
 import socket
 import ssl
+import threading
 import time
 from urllib.parse import parse_qs, quote, urlencode, urljoin, urlsplit
 
@@ -23,6 +25,8 @@ API_VERSION = "2022-11-28"
 USER_AGENT = "primus-gateway"
 MAX_RESPONSE_BYTES = 1_000_000
 MAX_LOG_BYTES = 4_000_000
+MAX_IDLE_CONNECTIONS = 4  # per scheme/host/port
+IDEMPOTENT_METHODS = frozenset(("GET", "HEAD", "OPTIONS", "PUT", "DELETE"))
 REDIRECT_STATUSES = frozenset((301, 302, 303, 307, 308))
 REDIRECT_HOST_SUFFIXES = (".githubusercontent.com", ".blob.core.windows.net")
 
@@ -114,18 +118,79 @@ class GitHubClient:
         self.timeout = timeout if type(timeout) is int and 1 <= timeout <= 120 else 20
         self.max_response = max_response
         self.max_log = max_log
+        self._ssl_context = ssl.create_default_context()
+        self._pool = {}
+        self._pool_lock = threading.Lock()
+        self._closed = False
 
     def _bearer(self):
         if self._token_provider is not None:
             return self._token_provider()
         return self._token
 
-    def _connection(self, url):
+    @staticmethod
+    def _pool_key(url):
+        return (url.scheme, url.hostname, url.port)
+
+    def _new_connection(self, url):
         if url.scheme == "https":
             return http.client.HTTPSConnection(
                 url.hostname, url.port, timeout=self.timeout,
-                context=ssl.create_default_context())
+                context=self._ssl_context)
         return http.client.HTTPConnection(url.hostname, url.port, timeout=self.timeout)
+
+    @staticmethod
+    def _usable(connection):
+        sock = getattr(connection, "sock", None)
+        if sock is None:
+            return False
+        try:
+            readable, _, exceptional = select.select([sock], [], [sock], 0)
+        except (OSError, ValueError):
+            return False
+        # An idle keep-alive socket has no pending bytes and is not at EOF.
+        return not readable and not exceptional
+
+    @staticmethod
+    def _close_connection(connection):
+        try:
+            connection.close()
+        except OSError:
+            pass
+
+    def _acquire(self, url):
+        key = self._pool_key(url)
+        while True:
+            with self._pool_lock:
+                idle = self._pool.get(key)
+                connection = idle.pop() if idle else None
+                if idle is not None and not idle:
+                    del self._pool[key]
+            if connection is None:
+                return self._new_connection(url), False
+            if self._usable(connection):
+                return connection, True
+            self._close_connection(connection)
+
+    def _release(self, url, connection):
+        key = self._pool_key(url)
+        with self._pool_lock:
+            if not self._closed:
+                idle = self._pool.setdefault(key, [])
+                if len(idle) < MAX_IDLE_CONNECTIONS:
+                    idle.append(connection)
+                    return
+        self._close_connection(connection)
+
+    def close(self):
+        """Close idle pooled connections; safe to call more than once."""
+        with self._pool_lock:
+            self._closed = True
+            idle = [connection for connections in self._pool.values()
+                    for connection in connections]
+            self._pool.clear()
+        for connection in idle:
+            self._close_connection(connection)
 
     @staticmethod
     def _error(status, headers):
@@ -146,26 +211,34 @@ class GitHubClient:
         raise ToolError("github_request_failed")
 
     def _single_request(self, method, url, headers, body, limit):
-        connection = self._connection(url)
         path = url.path or "/"
         if url.query:
             path += "?" + url.query
-        try:
-            connection.request(method, path, body=body, headers=headers)
-            response = connection.getresponse()
-            status = response.status
-            response_headers = {key.casefold(): value for key, value in response.getheaders()}
-            data = response.read(limit + 1)
-            return status, response_headers, data
-        except (socket.timeout, TimeoutError):
-            raise ToolError("github_timeout") from None
-        except (OSError, http.client.HTTPException, ssl.SSLError):
-            raise ToolError("github_unavailable") from None
-        finally:
+        attempts = 2 if method.upper() in IDEMPOTENT_METHODS else 1
+        for attempt in range(attempts):
+            connection, reused = self._acquire(url)
             try:
-                connection.close()
-            except OSError:
-                pass
+                connection.request(method, path, body=body, headers=headers)
+                response = connection.getresponse()
+                status = response.status
+                response_headers = {key.casefold(): value for key, value in response.getheaders()}
+                data = response.read(limit + 1)
+            except (socket.timeout, TimeoutError):
+                self._close_connection(connection)
+                raise ToolError("github_timeout") from None
+            except (OSError, http.client.HTTPException, ssl.SSLError):
+                self._close_connection(connection)
+                # A kept-alive socket may have been closed while idle. Retry
+                # once with a fresh connection only for safe/idempotent reads.
+                if reused and attempt + 1 < attempts:
+                    continue
+                raise ToolError("github_unavailable") from None
+            if len(data) <= limit and not response.will_close:
+                self._release(url, connection)
+            else:
+                self._close_connection(connection)
+            return status, response_headers, data
+        raise ToolError("github_unavailable")
 
     def _request(self, method, path, *, query=None, body=None, max_bytes=None,
                  allow_redirects=False, truncate=False):

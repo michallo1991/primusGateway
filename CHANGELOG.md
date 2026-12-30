@@ -52,6 +52,10 @@ semantic versioning intent while remaining an alpha.
   queued Sheets requests answered per polling cycle.
 - The RPC request limit is 48,000 bytes (was 16,000) for every transport, equal
   to what the Sheets mailbox already accepted.
+- Sheets mailbox responses from one polling cycle are coalesced into a single
+  `Responses` append (bounded by size and flushed early after slow calls), and
+  the GitHub client reuses keep-alive connections per host with stale-socket
+  recovery and cleanup on module close.
 
 ### Documentation
 - README, ARCHITECTURE and SECURITY documentation updated for modules, the

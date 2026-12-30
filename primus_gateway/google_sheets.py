@@ -19,6 +19,12 @@ RESPONSE_HEADER = ["ID", "Result", "Status", "Part", "Parts", "SHA256", "Request
 CHUNK_SIZE = 12000
 COMPACT_CHUNK_SIZE = 24000  # At most 48,000 UTF-16 code units per cell.
 MAX_RESPONSE = 1_000_000
+# Keep one coalesced Responses append comfortably below the Sheets API request
+# limit, even when compact UTF-8 text expands to several bytes per character.
+MAX_APPEND_CHARS = 1_000_000
+# Flush buffered answers once a cycle has been running long enough that a call
+# probably blocked, so slow work does not hold earlier replies until the batch end.
+APPEND_FLUSH_SECONDS = 1.0
 # Gateway paging threshold for this transport: responses are already split into
 # rows, so a batch of file reads fits one round instead of several page requests.
 PAGING_THRESHOLD = 100_000
@@ -341,7 +347,9 @@ class SheetsTransport:
         )
         response.raise_for_status()
 
-    def _append_response(self, rows):
+    def _append_responses(self, rows):
+        if not rows:
+            return
         cached = self._poll_cache
         self.append("Responses", rows)
         self._response_chars += _chars(rows)
@@ -351,6 +359,9 @@ class SheetsTransport:
             cached.response_metadata.extend(_response_metadata(rows))
             cached.completed.update((row[0], row[6]) for row in rows)
             self._poll_cache = cached
+
+    def _append_response(self, rows):
+        self._append_responses(rows)
 
     def _measure_requests(self, rows):
         self._request_count = max(0, len(rows) - 1)
@@ -382,7 +393,7 @@ class SheetsTransport:
         The ID is never executed. The error tells the model to resend under a new ID,
         and the mailbox keeps serving every other request.
         """
-        written = 0
+        rows_to_append = []
         for rid, reason in sorted(self.quarantined.items()):
             if (rid, reason) not in self._quarantine_seen:
                 self._quarantine_seen.add((rid, reason))
@@ -391,10 +402,11 @@ class SheetsTransport:
             if rid and rid not in responses:
                 rows = response_rows(rid, canonical({"op": "quarantine", "args": {}}),
                                      {"error": "request_id_conflict", "reason": reason}, compact=self.compact)
-                self._append_response(rows)
+                rows_to_append.extend(rows)
                 responses[rid] = rows[0][6]
-                written += len(rows)
-        return written
+        if rows_to_append:
+            self._append_response(rows_to_append)
+        return len(rows_to_append)
 
     def poll(self, gateway, *, limit=1):
         if type(limit) is not int or not 1 <= limit <= MAX_BATCH:
@@ -427,32 +439,64 @@ class SheetsTransport:
                            "chars": self._request_chars + self._response_chars,
                            "oldest_pending": unresolved[0] if unresolved else None}
         self._warn_usage()
+        max_reply_rows = (MAX_RESPONSE + size - 1) // size
+        outbox = []
+        outbox_chars = 0
+        outbox_started = None
+        answers = []
+
+        def flush():
+            nonlocal outbox, outbox_chars, outbox_started, answers, existing_rows
+            if not outbox:
+                return
+            # On an ambiguous append, the next poll re-reads both tabs.
+            # The durable handler must replay the same result for the same ID.
+            write_started = time.monotonic()
+            self._append_responses(outbox)
+            write_ms = round((time.monotonic() - write_started) * 1000)
+            existing_rows += len(outbox)
+            if self.report:
+                for item_rid, item_rows, item_rpc_ms in answers:
+                    self.report(
+                        f"Sheets | {item_rid} | {item_rows[0][2]} | parts={len(item_rows)} | "
+                        f"chars={sum(len(row[1]) for row in item_rows)} | "
+                        f"read={read_ms}ms rpc={item_rpc_ms}ms write={write_ms}ms")
+            outbox = []
+            outbox_chars = 0
+            outbox_started = None
+            answers = []
+
         for rid, raw in requests.items():
             if rid in responses:
                 continue
             # No execution if there is not room even for a maximum-sized reply.
-            if existing_rows + (MAX_RESPONSE + size - 1) // size > MAX_ROWS:
+            if existing_rows + len(outbox) + max_reply_rows > MAX_ROWS:
+                flush()
                 raise ValueError("mailbox full; rotate before executing new requests")
+            if outbox and time.monotonic() - outbox_started >= APPEND_FLUSH_SECONDS:
+                flush()
             rpc_started = time.monotonic()
             rows = response_rows(rid, raw, gateway.handle(rid, raw), compact=self.compact)
             rpc_ms = round((time.monotonic() - rpc_started) * 1000)
-            # On an ambiguous append, the next poll re-reads both tabs.
-            # The durable handler must replay the same result for the same ID.
-            write_started = time.monotonic()
-            self._append_response(rows)
-            write_ms = round((time.monotonic() - write_started) * 1000)
-            if self.report:
-                self.report(f"Sheets | {rid} | {rows[0][2]} | parts={len(rows)} | "
-                            f"chars={sum(len(row[1]) for row in rows)} | "
-                            f"read={read_ms}ms rpc={rpc_ms}ms write={write_ms}ms")
-            existing_rows += len(rows)
+            row_chars = _chars(rows)
+            if outbox and outbox_chars + row_chars > MAX_APPEND_CHARS:
+                flush()
+            if not outbox:
+                outbox_started = rpc_started
+            outbox.extend(rows)
+            outbox_chars += row_chars
+            answers.append((rid, rows, rpc_ms))
             count += 1
+            if time.monotonic() - outbox_started >= APPEND_FLUSH_SECONDS:
+                flush()
+            if count >= limit:
+                break
+        flush()
+        if count:
             self.last_stats.update(
                 pending=pending - count, response_rows=existing_rows,
                 chars=self._request_chars + self._response_chars,
                 oldest_pending=unresolved[count] if count < pending else None)
-            if count >= limit:
-                break
         return count
 
     def serve(self, gateway, *, once=False, stop=None, reload=None, log=None,
@@ -461,8 +505,9 @@ class SheetsTransport:
 
         One cycle answers up to ``MAX_BATCH`` queued requests from a single
         verified read, so a model that queues several rows does not wait for a
-        polling interval per row. Each answer is written as soon as it is ready.
-        ``adaptive`` keeps the fixed 3 s interval as the default. The optional
+        polling interval per row. Ready answers are coalesced into one Responses
+        append (bounded by ``MAX_APPEND_CHARS``). ``adaptive`` keeps the fixed
+        3 s interval as the default. The optional
         ``on_idle`` callback runs after an idle poll, so a caller can mirror
         large completed responses without delaying the mailbox write.
         """
