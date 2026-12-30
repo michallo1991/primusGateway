@@ -83,9 +83,105 @@ class SheetsTest(unittest.TestCase):
         self.transport.serve(self.gateway, once=True)
         self.assertEqual([row[0] for row in self.session.responses[1:]],
                          ["q0", "q1", "q2", "q3", "q4"])
-        self.assertEqual((len(self.session.reads), len(self.session.writes)), (1, 5))
+        self.assertEqual((len(self.session.reads), len(self.session.writes)), (1, 1))
+        self.assertEqual(len(self.session.writes[0][1]["json"]["values"]), 5)
         self.assertEqual(self.transport.last_stats["pending"], 0)
+        self.assertEqual(self.transport.last_stats["response_rows"], 5)
         self.assertEqual([call["n"] for call in self.calls], [0, 1, 2, 3, 4])
+
+    def test_poll_limit_batches_answers_into_one_append_per_cycle(self):
+        for number in range(3):
+            self.session.requests.append(
+                ["q%d" % number, "tools.call",
+                 json.dumps({"tool": "demo.echo", "arguments": {"n": number}}), "PENDING"])
+        self.assertEqual(self.transport.poll(self.gateway, limit=2), 2)
+        self.assertEqual(len(self.session.writes), 1)
+        self.assertEqual([row[0] for row in self.session.responses[1:]], ["q0", "q1"])
+        self.assertEqual(self.transport.last_stats["pending"], 1)
+        self.assertEqual(self.transport.last_stats["oldest_pending"], "q2")
+        self.assertEqual(self.transport.poll(self.gateway, limit=2), 1)
+        self.assertEqual(len(self.session.writes), 2)
+        self.assertEqual([row[0] for row in self.session.responses[1:]],
+                         ["q0", "q1", "q2"])
+
+    def test_batched_append_is_split_before_the_transport_limit(self):
+        for number in range(3):
+            self.session.requests.append(
+                ["q%d" % number, "tools.call",
+                 json.dumps({"tool": "demo.echo", "arguments": {"n": number}}), "PENDING"])
+        with patch("primus_gateway.google_sheets.MAX_APPEND_CHARS", 1):
+            self.assertEqual(self.transport.poll(self.gateway, limit=8), 3)
+        self.assertEqual(len(self.session.writes), 3)
+        self.assertEqual([row[0] for row in self.session.responses[1:]], ["q0", "q1", "q2"])
+
+    def test_failed_batched_append_replays_journal_without_rerunning(self):
+        for number in range(2):
+            self.session.requests.append(
+                ["q%d" % number, "tools.call",
+                 json.dumps({"tool": "demo.echo", "arguments": {"n": number}}), "PENDING"])
+        post = self.session.post
+
+        def fail(url, **kwargs):
+            raise TimeoutError("never reached the server")
+
+        self.session.post = fail
+        with self.assertRaises(TimeoutError):
+            self.transport.poll(self.gateway, limit=8)
+        self.assertEqual([call["n"] for call in self.calls], [0, 1])
+        self.assertEqual(len(self.session.responses), 1)
+        self.session.post = post
+        self.assertEqual(self.transport.poll(self.gateway, limit=8), 2)
+        self.assertEqual([call["n"] for call in self.calls], [0, 1])
+        self.assertEqual([row[0] for row in self.session.responses[1:]], ["q0", "q1"])
+        self.assertEqual(len(self.session.writes), 1)
+
+    def test_partially_written_batch_is_reconciled_from_journal(self):
+        for number in range(2):
+            self.session.requests.append(
+                ["q%d" % number, "tools.call",
+                 json.dumps({"tool": "demo.echo", "arguments": {"n": number}}), "PENDING"])
+        post = self.session.post
+        failed = []
+
+        def partial(url, **kwargs):
+            if not failed:
+                failed.append(True)
+                first = kwargs["json"]["values"][:1]
+                self.session.responses.extend(first)
+                raise TimeoutError("connection dropped after a partial batch")
+            return post(url, **kwargs)
+
+        self.session.post = partial
+        with self.assertRaises(TimeoutError):
+            self.transport.poll(self.gateway, limit=8)
+        self.assertEqual([call["n"] for call in self.calls], [0, 1])
+        self.assertEqual([row[0] for row in self.session.responses[1:]], ["q0"])
+        self.session.post = post
+        self.assertEqual(self.transport.poll(self.gateway, limit=8), 1)
+        self.assertEqual([call["n"] for call in self.calls], [0, 1])
+        self.assertEqual([row[0] for row in self.session.responses[1:]], ["q0", "q1"])
+        self.assertEqual(len(self.session.writes), 1)
+        self.assertEqual(len(self.session.writes[0][1]["json"]["values"]), 1)
+
+    def test_slow_call_flushes_ready_answers_before_the_next_request(self):
+        clock = [100.0]
+        seen_writes = []
+        self.registry.add("demo.slow",
+                          lambda a: clock.__setitem__(0, clock[0] + 10) or {"slowed": True},
+                          "slow", {}, enabled=True, read_only=True)
+        self.registry.add("demo.probe",
+                          lambda a: seen_writes.append(len(self.session.writes)) or {"ok": True},
+                          "probe", {}, enabled=True, read_only=True)
+        for rid, tool in (("q0", "demo.echo"), ("q1", "demo.slow"), ("q2", "demo.probe")):
+            self.session.requests.append(
+                [rid, "tools.call", json.dumps({"tool": tool, "arguments": {}}), "PENDING"])
+        with patch("primus_gateway.google_sheets.time.monotonic",
+                   side_effect=lambda: clock[0]):
+            self.assertEqual(self.transport.poll(self.gateway, limit=8), 3)
+        self.assertEqual(seen_writes, [1])  # q0/q1 were flushed before q2 ran
+        self.assertEqual(len(self.session.writes), 2)
+        self.assertEqual([row[0] for row in self.session.responses[1:]],
+                         ["q0", "q1", "q2"])
 
     def test_large_request_accepted_by_the_mailbox_reaches_the_tool(self):
         text = "\u0105" * 7000  # 42,000 escaped characters

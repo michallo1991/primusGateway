@@ -44,7 +44,7 @@ Every mailbox round is slow. Put as much as possible into each one.
   so check every entry and do not batch calls that depend on each other's
   output.
 - **Append several rows** in one write when you need separate IDs. The worker
-  answers up to four per polling cycle.
+  answers up to eight per polling cycle.
 - **Reuse what you already read** in this chat: tool lists, schemas and
   unchanged files.
 
@@ -58,6 +58,11 @@ operation `response.page`, for example
 `{"request_id":"test-a5","part":2}` (several rows at once are fine).
 Concatenate the `data` strings in page order; the joined text is the JSON of the
 original response. If you only need part of it, ask for less instead.
+
+Old answered pairs may be rotated out of both tabs by the operator
+(`--archive-sheets`). If a response you still need has disappeared, append the
+same ID and exact JSON again: the gateway replays the stored receipt without
+running the tool.
 
 Use fresh IDs for subsequent calls. Tool discovery is specific to the
 universal gateway; campaign adapters provide their own operation catalog.

@@ -50,7 +50,21 @@ class FakeGitHubServer:
         self.requests = []
         owner = self
 
+        class CountingHTTPServer(ThreadingHTTPServer):
+            daemon_threads = True
+
+            def __init__(self, *args, **kwargs):
+                self.connections = 0
+                super().__init__(*args, **kwargs)
+
+            def get_request(self):
+                request, address = super().get_request()
+                self.connections += 1
+                return request, address
+
         class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
             def log_message(self, *args):
                 pass
 
@@ -92,6 +106,7 @@ class FakeGitHubServer:
                     content_type = "text/plain; charset=utf-8"
                 self.send_response(status)
                 headers = dict(headers)
+                drop = headers.pop("X-Test-Drop-After-Response", None)
                 headers.setdefault("Content-Type", content_type)
                 for key, value in headers.items():
                     self.send_header(key, value)
@@ -99,6 +114,8 @@ class FakeGitHubServer:
                 self.end_headers()
                 if data:
                     self.wfile.write(data)
+                if drop:
+                    self.close_connection = True
 
             do_GET = _handle
             do_POST = _handle
@@ -106,10 +123,14 @@ class FakeGitHubServer:
             do_PUT = _handle
             do_DELETE = _handle
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = CountingHTTPServer(("127.0.0.1", 0), Handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.url = "http://127.0.0.1:" + str(self.server.server_port)
+
+    @property
+    def connections(self):
+        return self.server.connections
 
     def close(self):
         self.server.shutdown()
@@ -527,6 +548,36 @@ class ReadOperationsTest(GitHubCase):
         self.assertEqual(self.error(registry, "github.issue_list", repo="demo"),
                          "github_auth_unavailable")
         self.assertEqual(self.git.requests, [])
+
+    def test_client_reuses_keep_alive_connection_until_closed(self):
+        self.route(self.git, "GET", "/repos/octo/widget/issues", 200, [])
+        client = GitHubClient(self.api, token="secret")
+        self.addCleanup(client.close)
+        client.request_json("GET", "/repos/octo/widget/issues")
+        client.request_json("GET", "/repos/octo/widget/issues")
+        self.assertEqual(self.git.connections, 1)
+        client.close()
+        client.request_json("GET", "/repos/octo/widget/issues")
+        self.assertEqual(self.git.connections, 2)
+
+    def test_client_does_not_reuse_connection_closed_by_server(self):
+        self.route(self.git, "GET", "/repos/octo/widget/issues", 200, [],
+                   {"Connection": "close"})
+        client = GitHubClient(self.api, token="secret")
+        self.addCleanup(client.close)
+        client.request_json("GET", "/repos/octo/widget/issues")
+        client.request_json("GET", "/repos/octo/widget/issues")
+        self.assertEqual(self.git.connections, 2)
+
+    def test_client_reconnects_when_server_drops_idle_connection(self):
+        self.route(self.git, "GET", "/repos/octo/widget/issues", 200, [],
+                   {"X-Test-Drop-After-Response": "1"})
+        client = GitHubClient(self.api, token="secret")
+        self.addCleanup(client.close)
+        client.request_json("GET", "/repos/octo/widget/issues")
+        client.request_json("GET", "/repos/octo/widget/issues")
+        self.assertEqual(len(self.git.requests), 2)
+        self.assertEqual(self.git.connections, 2)
 
     def test_client_follows_only_trusted_https_redirect_hosts(self):
         client = GitHubClient("https://api.github.com", token="secret")

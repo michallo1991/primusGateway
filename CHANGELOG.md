@@ -43,12 +43,19 @@ semantic versioning intent while remaining an alpha.
 - The Sheets mailbox pages a response only above 100,000 bytes (was 32,000), so
   a batch of file reads arrives in one round. `--sheets-max-response` restores
   the old value or raises it. Other transports are unchanged.
-- Gemini instructions (`GEM*.md`) document `tools.batch`, `response.page` and
-  the `agent.*` arguments, to save mailbox rounds.
+- Gemini instructions (`GEM*.md`) document `tools.batch`, `response.page`,
+  the `agent.*` arguments, completion waits and pre-rotation Sheets behavior,
+  to save mailbox rounds.
+- Agent harness and mailbox round-trip optimizations: larger `agent.*` default
+  and maximum page limits (up to 16,000 characters), `tools.batch` up to 16
+  calls, event-based job/check waits, cached Git environment, and up to eight
+  queued Sheets requests answered per polling cycle.
 - The RPC request limit is 48,000 bytes (was 16,000) for every transport, equal
   to what the Sheets mailbox already accepted.
-- The Sheets worker answers up to four queued requests per polling cycle from a
-  single verified read instead of one.
+- Sheets mailbox responses from one polling cycle are coalesced into a single
+  `Responses` append (bounded by size and flushed early after slow calls), and
+  the GitHub client reuses keep-alive connections per host with stale-socket
+  recovery and cleanup on module close.
 
 ### Documentation
 - README, ARCHITECTURE and SECURITY documentation updated for modules, the

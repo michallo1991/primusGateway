@@ -47,6 +47,11 @@ agentic work on the computer running the Primus Gateway worker through the
 - Ask for the largest page you will use (`limit`), and follow a tool's `next`
   only until you have enough. A whole response paged by the gateway is a
   different thing: see the mailbox instructions (`response.page`).
+- `agent.exec`, `agent.apply` and `agent.task_status` wait on completion: pass
+  the maximum `wait: 20` when you need the command or checks to finish, so the
+  call returns as soon as it finishes (or after 20 s) instead of costing extra
+  mailbox polls. Use a smaller `wait` only when you want to keep doing other
+  work.
 - Start with `agent.info`. It lists configured workspace aliases, capabilities
   (`read`, `write`, `exec`, `shell`), allowed `argv[0]` command tokens (use them
   verbatim; an entry may be an absolute executable path), timeout and output
@@ -95,7 +100,7 @@ of `old_text`, `new_text`, `replace_all?`), `content` or `delete: true`.
    for new files; use `overwrite: true` only when deliberately replacing a
    whole file. Keep changes within the requested task and writable paths.
 4. **Run and verify.** Use `agent.exec` with `argv` (for example
-   `{"workspace":"project","argv":["python","-m","pytest","-q"],"wait":5}`) so
+   `{"workspace":"project","argv":["python","-m","pytest","-q"],"wait":20}`) so
    no shell is involved. Use the `command` form only when `agent.info` shows
    `"shell": true` and a shell command is really needed. Set a small `timeout`
    when appropriate; it cannot exceed the workspace limit returned by
@@ -149,12 +154,12 @@ post verbatim when your mailbox protocol expects a different row format:
 
 - `{"op":"tools.call","args":{"tool":"agent.info","arguments":{}}}`
 - `{"op":"tools.batch","args":{"calls":[{"tool":"agent.search","arguments":{"workspace":"project","query":"def main","limit":50}},{"tool":"agent.read","arguments":{"workspace":"project","path":"src/app.py","limit":16000}}]}}`
-- `{"op":"tools.call","args":{"tool":"agent.list","arguments":{"workspace":"project","path":"src","limit":50}}}`
+- `{"op":"tools.call","args":{"tool":"agent.list","arguments":{"workspace":"project","path":"src","limit":200}}}`
 - `{"op":"tools.call","args":{"tool":"agent.search","arguments":{"workspace":"project","query":"TODO","path":"src"}}}`
 - `{"op":"tools.call","args":{"tool":"agent.read","arguments":{"workspace":"project","path":"src/app.py"}}}`
 - `{"op":"tools.call","args":{"tool":"agent.edit","arguments":{"workspace":"project","path":"src/app.py","old_text":"old","new_text":"new","expected_sha256":"<sha256 from agent.read>"}}}`
 - `{"op":"tools.call","args":{"tool":"agent.write","arguments":{"workspace":"project","path":"src/new.py","content":"..."}}}`
-- `{"op":"tools.call","args":{"tool":"agent.exec","arguments":{"workspace":"project","argv":["python","-m","pytest","-q"],"wait":5}}}`
+- `{"op":"tools.call","args":{"tool":"agent.exec","arguments":{"workspace":"project","argv":["python","-m","pytest","-q"],"wait":20}}}`
 - `{"op":"tools.call","args":{"tool":"agent.job_status","arguments":{"job_id":"<job_id>","offset":0,"limit":16000}}}`
 - `{"op":"tools.call","args":{"tool":"agent.job_cancel","arguments":{"job_id":"<job_id>"}}}`
 - `{"op":"tools.call","args":{"tool":"agent.jobs","arguments":{"workspace":"project","limit":20}}}`

@@ -318,6 +318,9 @@ class GitHubService:
             timeout=timeout,
         )
 
+    def close(self):
+        self.client.close()
+
     def _load_token(self):
         if self._token is not None:
             return self._token
@@ -730,7 +733,9 @@ class GitHubModule(Module):
 
     def configure(self, config):
         super().configure(config)
-        self.service = None
+        previous, self.service = self.service, None
+        if previous is not None:
+            previous.close()
         try:
             service = GitHubService(config, credential_store=self.credential_store)
         except (OSError, RuntimeError, ValueError, TypeError):
@@ -744,4 +749,6 @@ class GitHubModule(Module):
         self.service.register(registry)
 
     def close(self):
-        self.service = None
+        service, self.service = self.service, None
+        if service is not None:
+            service.close()
