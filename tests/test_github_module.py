@@ -491,6 +491,24 @@ class ReadOperationsTest(GitHubCase):
         self.assertIsNone(tail["next"])
         self.assertFalse(tail["truncated"])
 
+    def test_actions_accept_large_run_and_job_ids(self):
+        run_id, job_id = 163379339940, 9007199254740991
+        self.route(self.git, "GET", f"/repos/octo/widget/actions/runs/{run_id}", 200,
+                   {**self.RUN, "id": run_id})
+        self.route(self.git, "GET", f"/repos/octo/widget/actions/runs/{run_id}/jobs", 200,
+                   {"total_count": 1, "jobs": [{
+                       "id": job_id, "run_id": run_id, "name": "tests", "status": "completed",
+                       "conclusion": "success", "steps": []}]})
+        self.route(self.git, "GET", f"/repos/octo/widget/actions/jobs/{job_id}/logs", 200,
+                   "ok", {"Content-Type": "text/plain; charset=utf-8"})
+        registry, _ = self.build(write=False)
+        run = self.call(registry, "github.actions_run_get", repo="demo", run_id=run_id)
+        self.assertEqual(run["id"], run_id)
+        jobs = self.call(registry, "github.actions_jobs", repo="demo", run_id=run_id)
+        self.assertEqual(jobs["jobs"][0]["id"], job_id)
+        log = self.call(registry, "github.actions_job_log", repo="demo", job_id=job_id)
+        self.assertEqual(log["text"], "ok")
+
     def test_log_redirect_to_foreign_host_is_blocked(self):
         self.route(self.git, "GET", "/repos/octo/widget/actions/jobs/78/logs", 302, b"",
                    {"Location": "https://evil.example/steal"})
