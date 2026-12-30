@@ -4,6 +4,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 
 from primus_gateway.core import MAX_REQUEST, Gateway, Registry, ToolError, encode
@@ -46,6 +48,60 @@ class CoreTest(unittest.TestCase):
         ]}}))
         self.assertEqual(batch, {"result": {"results": [
             {"result": {"value": 2}}, {"error": "tool_unavailable"}]}})
+
+    def test_batch_overlaps_read_only_calls_in_order(self):
+        registry = Registry()
+        barrier = threading.Barrier(3, timeout=10)
+
+        def overlapping_read(args):
+            barrier.wait()  # only passes when all three reads run concurrently
+            return args["value"]
+
+        registry.add("demo.read", overlapping_read, "read", {},
+                     enabled=True, read_only=True)
+        gw = Gateway(registry, ":memory:", "parallel")
+        self.addCleanup(gw.close)
+        result = gw.handle("batch", encode({"op": "tools.batch", "args": {"calls": [
+            {"tool": "demo.read", "arguments": {"value": index}} for index in range(3)
+        ]}}))
+        # Serialized execution would trip the barrier and yield tool_failed.
+        self.assertEqual(result, {"result": {"results": [
+            {"result": 0}, {"result": 1}, {"result": 2}]}})
+
+    def test_batch_serializes_writes_after_reads(self):
+        registry = Registry()
+        events, lock = [], threading.Lock()
+
+        def slow_read(args):
+            time.sleep(args["delay"])
+            with lock:
+                events.append("read")
+            return args["value"]
+
+        def tracked_write(args):
+            with lock:
+                events.append("write")
+            return "written"
+
+        registry.add("demo.read", slow_read, "read",
+                     {"type": "object", "properties": {
+                         "value": {"type": "string"}, "delay": {"type": "number"}}},
+                     enabled=True, read_only=True)
+        registry.add("demo.write", tracked_write, "write", {},
+                     enabled=True, writes_local=True)
+        gw = Gateway(registry, ":memory:", "order")
+        self.addCleanup(gw.close)
+        result = gw.handle("batch", encode({"op": "tools.batch", "args": {"calls": [
+            {"tool": "demo.read", "arguments": {"value": "first", "delay": 0.05}},
+            {"tool": "demo.read", "arguments": {"value": "second", "delay": 0.001}},
+            {"tool": "demo.write", "arguments": {}},
+        ]}}))
+        # Results keep request order even though the second read finishes first.
+        self.assertEqual(result, {"result": {"results": [
+            {"result": "first"}, {"result": "second"}, {"result": "written"}]}})
+        # The write only runs after every earlier read-only call completed.
+        self.assertEqual(events[-1], "write")
+        self.assertEqual(events.count("read"), 2)
 
     def test_duplicate_and_invalid(self):
         self.assertEqual(self.gateway.handle("a",'{"op":"system.ping","op":"tools.list"}'), {"error":"invalid_request"})

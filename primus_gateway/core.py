@@ -1,4 +1,5 @@
 """Transport-neutral RPC registry with a durable request journal."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import math
@@ -12,6 +13,7 @@ ERROR_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 MAX_REQUEST = 48000  # UTF-8 bytes; same as the Sheets mailbox, below its 50,000-character cell limit
 MAX_RESPONSE = 32000
 MAX_BATCH_CALLS = 16  # tools.batch calls per request; the 48 kB request cap still applies
+BATCH_PARALLEL_WORKERS = 8  # bounded pool overlapping independent read-only batch calls
 PAGE_CHARS = 12000  # encode() is ASCII; worst-case JSON escaping stays well under MAX_RESPONSE
 RESPONSE_CEILING = 1_000_000  # largest max_response a transport may ask for
 PAGE_TOOL = "gateway.response_page"  # public name of op "response.page" in REST/MCP
@@ -396,15 +398,7 @@ class Registry:
             calls = args["calls"]
             if not isinstance(calls, list) or not 1 <= len(calls) <= MAX_BATCH_CALLS:
                 raise ToolError("invalid_arguments")
-            results = []
-            for call in calls:
-                try:
-                    results.append({"result": self.call("tools.call", call)})
-                except ToolError as exc:
-                    results.append({"error": str(exc)})
-                except Exception:
-                    results.append({"error": "tool_failed"})
-            return {"results": results}
+            return {"results": self._batch(calls)}
         if op == "tools.describe" and set(args) == {"tool"} and isinstance(args["tool"], str):
             entry = self.tools.get(args["tool"])
             if entry and self.visible(args["tool"]):
@@ -432,6 +426,54 @@ class Registry:
             if approved is not True:
                 raise ToolError("approval_denied")
         return entry[0](args["arguments"])
+
+    def _batch_outcome(self, call):
+        try:
+            return {"result": self.call("tools.call", call)}
+        except ToolError as exc:
+            return {"error": str(exc)}
+        except Exception:
+            return {"error": "tool_failed"}
+
+    def _batch_parallel(self, call):
+        """Only enabled read-only tools with plain allow permission may overlap.
+
+        Writes, approval-requiring calls, disabled tools and anything that is
+        not a well-formed call stay serialized on the caller.
+        """
+        if not isinstance(call, dict) or set(call) != {"tool", "arguments"}:
+            return False
+        entry = self.tools.get(call["tool"]) if isinstance(call["tool"], str) else None
+        return bool(entry) and entry[1]["read_only"] and self.permission(call["tool"]) == "allow"
+
+    def _batch(self, calls):
+        """Run batch calls in request order, overlapping independent read-only calls.
+
+        Consecutive read-only calls run on a bounded pool so network and file
+        latency hides behind each other. Every other call stays serialized on
+        the caller and starts only after earlier read-only calls finished, so
+        reads never race writes and results keep request order.
+        """
+        parallel = [self._batch_parallel(call) for call in calls]
+        if not any(parallel):
+            return [self._batch_outcome(call) for call in calls]
+        results = [None] * len(calls)
+        pending = []
+        pool = ThreadPoolExecutor(max_workers=BATCH_PARALLEL_WORKERS)
+        try:
+            for index, call in enumerate(calls):
+                if parallel[index]:
+                    pending.append((index, pool.submit(self._batch_outcome, call)))
+                else:
+                    for slot, future in pending:
+                        results[slot] = future.result()
+                    pending = []
+                    results[index] = self._batch_outcome(call)
+        finally:
+            pool.shutdown(wait=True)
+            for slot, future in pending:
+                results[slot] = future.result()
+        return results
 
 
 class Gateway:

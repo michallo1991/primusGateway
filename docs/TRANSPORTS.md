@@ -25,7 +25,10 @@ Use a new ID for each new request; exact repeats return the stored response.
 separators). Start with specific files, not wildcards.
 
 Built-in operations: `system.ping`, `system.capabilities`, `tools.list`,
-`tools.describe`, `tools.call`, and bounded `tools.batch` (up to sixteen calls).
+`tools.describe`, `tools.call`, and bounded `tools.batch` (up to sixteen calls;
+consecutive read-only calls run on a bounded worker pool to hide latency, while
+writes and approval-requiring calls stay serialized and results keep request
+order).
 The Git plugin exposes `git.head`, `git.tree`, `git.read`, `git.search`,
 `git.log` and `git.diff`, all tied to the current committed `HEAD` where
 allowed by `--repo`/`--allow`.
