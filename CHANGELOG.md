@@ -50,6 +50,10 @@ semantic versioning intent while remaining an alpha.
   and maximum page limits (up to 16,000 characters), `tools.batch` up to 16
   calls, event-based job/check waits, cached Git environment, and up to eight
   queued Sheets requests answered per polling cycle.
+- `tools.batch` runs consecutive read-only calls on a bounded eight-worker
+  pool so independent reads overlap and hide network latency. Writes,
+  approval-requiring calls, disabled tools and malformed calls stay
+  serialized; results keep request order.
 - The RPC request limit is 48,000 bytes (was 16,000) for every transport, equal
   to what the Sheets mailbox already accepted.
 - Sheets mailbox responses from one polling cycle are coalesced into a single
