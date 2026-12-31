@@ -86,7 +86,7 @@ Example `github.json`:
   "timeout": 20,
   "repositories": {
     "world": {
-      "owner": "michallo1991",
+      "owner": "PrimusDevAndCo",
       "repo": "worldOfPrimus",
       "description": "World of Primus repository",
       "write": false
