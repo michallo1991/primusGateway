@@ -121,6 +121,14 @@ jobs:
           (cd "$stage" && zip -r -X -q "$GITHUB_WORKSPACE/dist/$SKILL_ZIP" "$(basename "$SKILL_DIR")")
           ls -l "dist/$SKILL_ZIP"
 
+          # The artifact holds the skill folder itself, not a zip. GitHub wraps
+          # every artifact in its own zip, so uploading the zip would nest zips.
+          # Downloading the artifact then yields primus-dev-skill.zip, whose root
+          # is the primus-dev/ folder, which is the importable layout.
+          mkdir -p dist/skill-artifact
+          cp -R "$stage/$(basename "$SKILL_DIR")" dist/skill-artifact/
+          diff -r "$SKILL_DIR" "dist/skill-artifact/$(basename "$SKILL_DIR")"
+
       - name: Verify zip contents
         shell: bash
         run: |
@@ -169,11 +177,11 @@ jobs:
           PY
           unzip -l "dist/$SKILL_ZIP"
 
-      - name: Upload skill zip
+      - name: Upload skill folder as artifact
         uses: actions/upload-artifact@v4
         with:
           name: primus-dev-skill
-          path: dist/${{ env.SKILL_ZIP }}
+          path: dist/skill-artifact
           if-no-files-found: error
           retention-days: 30
 
@@ -188,12 +196,22 @@ jobs:
     timeout-minutes: 40
     permissions:
       contents: write
+    env:
+      SKILL_ZIP: primus-dev.zip
     steps:
-      - name: Download skill zip
+      - name: Download skill folder
         uses: actions/download-artifact@v4
         with:
           name: primus-dev-skill
           path: dist
+
+      - name: Zip the skill folder for the release
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f dist/primus-dev/SKILL.md
+          (cd dist && zip -r -X -q "$SKILL_ZIP" primus-dev)
+          unzip -l "dist/$SKILL_ZIP"
 
       - name: Wait for the release and upload the zip
         shell: bash
