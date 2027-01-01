@@ -1,0 +1,184 @@
+name: skill-zip
+
+# Builds skills/primus-dev as an importable skill archive (primus-dev.zip).
+# The zip has exactly one top-level folder, named after the skill's `name`
+# field, and that folder holds SKILL.md plus the files it links to.
+
+on:
+  push:
+    branches:
+      - main
+      - "feature/**"
+    tags:
+      - "v*"
+    paths:
+      - "skills/**"
+      - ".github/workflows/skill-zip.yml"
+      - ".gitattributes"
+  pull_request:
+    paths:
+      - "skills/**"
+      - ".github/workflows/skill-zip.yml"
+      - ".gitattributes"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: skill-zip-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build primus-dev skill zip
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SKILL_DIR: skills/primus-dev
+      SKILL_ZIP: primus-dev.zip
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install validation dependencies
+        run: python -m pip install --upgrade pip pyyaml
+
+      - name: Validate skill sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          import pathlib
+          import re
+          import sys
+
+          import yaml
+
+          root = pathlib.Path(os.environ["SKILL_DIR"])
+          errors = []
+
+          skill = root / "SKILL.md"
+          if not skill.is_file():
+              sys.exit(f"missing {skill}")
+
+          # Line endings and BOM: every text file must be plain LF, no BOM.
+          for path in sorted(root.rglob("*")):
+              if not path.is_file():
+                  continue
+              data = path.read_bytes()
+              if b"\r" in data:
+                  errors.append(f"{path}: contains CR bytes (CRLF line endings)")
+              if data.startswith(b"\xef\xbb\xbf"):
+                  errors.append(f"{path}: starts with a UTF-8 BOM")
+              if data and not data.endswith(b"\n"):
+                  errors.append(f"{path}: missing trailing newline")
+
+          # Frontmatter: must open with --- and close with ---, and parse as YAML.
+          lines = skill.read_text(encoding="utf-8").split("\n")
+          if lines[0] != "---":
+              errors.append("SKILL.md: first line must be '---'")
+          elif "---" not in lines[1:]:
+              errors.append("SKILL.md: frontmatter is not closed with '---'")
+          else:
+              end = lines.index("---", 1)
+              try:
+                  meta = yaml.safe_load("\n".join(lines[1:end]))
+              except yaml.YAMLError as exc:
+                  meta = None
+                  errors.append(f"SKILL.md: frontmatter is not valid YAML: {exc}")
+              if isinstance(meta, dict):
+                  if meta.get("name") != root.name:
+                      errors.append(
+                          f"SKILL.md: name {meta.get('name')!r} must match folder {root.name!r}"
+                      )
+                  description = meta.get("description")
+                  if not isinstance(description, str) or not description.strip():
+                      errors.append("SKILL.md: description is missing or empty")
+              else:
+                  errors.append("SKILL.md: frontmatter must be a YAML mapping")
+
+          # Relative markdown links must point at files that ship in the zip.
+          for path in sorted(root.glob("*.md")):
+              for target in re.findall(r"\]\((?!https?://)([^)#\s]+)", path.read_text(encoding="utf-8")):
+                  if not (root / target).is_file():
+                      errors.append(f"{path}: link to missing file {target}")
+
+          if errors:
+              print("\n".join(errors), file=sys.stderr)
+              sys.exit(1)
+          print(f"Skill sources OK: {root.name}")
+          PY
+
+      - name: Build zip with a single top-level folder
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/skill-stage"
+          rm -rf "$stage"
+          mkdir -p "$stage" dist
+          cp -R "$SKILL_DIR" "$stage/$(basename "$SKILL_DIR")"
+          (cd "$stage" && zip -r -X -q "$GITHUB_WORKSPACE/dist/$SKILL_ZIP" "$(basename "$SKILL_DIR")")
+          ls -l "dist/$SKILL_ZIP"
+
+      - name: Verify zip contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          import pathlib
+          import sys
+          import zipfile
+
+          zip_path = pathlib.Path("dist") / os.environ["SKILL_ZIP"]
+          src = pathlib.Path(os.environ["SKILL_DIR"])
+          folder = src.name
+
+          with zipfile.ZipFile(zip_path) as archive:
+              names = archive.namelist()
+              errors = []
+
+              # Everything lives under one folder named after the skill.
+              for name in names:
+                  if not name.startswith(folder + "/") or ".." in name.split("/"):
+                      errors.append(f"unexpected entry outside {folder}/: {name}")
+
+              expected_files = {
+                  f"{folder}/{p.relative_to(src).as_posix()}"
+                  for p in src.rglob("*") if p.is_file()
+              }
+              files = {n for n in names if not n.endswith("/")}
+              if files != expected_files:
+                  errors.append(
+                      f"zip files differ from source: missing={sorted(expected_files - files)} "
+                      f"extra={sorted(files - expected_files)}"
+                  )
+
+              if f"{folder}/SKILL.md" not in names:
+                  errors.append(f"missing {folder}/SKILL.md")
+
+              for name in files:
+                  if b"\r" in archive.read(name):
+                      errors.append(f"{name}: CR bytes in archived file")
+
+          if errors:
+              print("\n".join(errors), file=sys.stderr)
+              sys.exit(1)
+          print(f"Zip OK: {zip_path} with {len(files)} files under {folder}/")
+          PY
+          unzip -l "dist/$SKILL_ZIP"
+
+      - name: Upload skill zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: primus-dev-skill
+          path: dist/${{ env.SKILL_ZIP }}
+          if-no-files-found: error
+          retention-days: 30
