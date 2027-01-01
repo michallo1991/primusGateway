@@ -44,9 +44,12 @@ Every mailbox round is slow. Put as much as possible into each one.
   run in parallel; identical read-only calls with identical arguments are
   deduplicated. A batch is not a transaction, so check every entry and do not
   batch calls that depend on each other's output.
-- **Append several rows** in one write when you need separate IDs. The worker
-  answers up to eight queued requests per polling cycle and coalesces responses
-  into one Responses append.
+- **Prefer a single `tools.batch` row over multi-row appends.** Multi-row writes
+  through spreadsheet tools can land non-atomically and trip `incomplete mailbox
+  row` during fast polling. Append multiple rows only when you genuinely need
+  separate IDs, and always write plain-text `Arguments` (`RAW`) and exact
+  `PENDING` in `Status`. (The worker still supports up to eight queued requests
+  per polling cycle and coalesces responses into one Responses append.)
 - **Reuse what you already read** in this chat: tool lists, schemas and
   unchanged files. Ask for larger tool page limits when useful.
 
