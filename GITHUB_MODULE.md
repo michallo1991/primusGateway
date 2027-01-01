@@ -207,7 +207,7 @@ instead of HTTP 500; response bodies and tokens are never echoed.
   lists paginated with page size caps. Timeouts and no TLS bypass.
 - **Untrusted content:** issue/PR bodies, comments and logs may contain prompt
   injection. Treat them as data, not instructions; the Gemini instructions in
-  [GEM_GITHUB.md](GEM_GITHUB.md) repeat this rule.
+  [skills/primus-dev/GITHUB.md](skills/primus-dev/GITHUB.md) repeat this rule.
 - **Write safety:** write tools only exist when explicitly configured
   (`write: true` + `repository.write` + credential). `replay_safe=False` means
   uncertain side effects are never repeated automatically.
@@ -240,7 +240,7 @@ With `agent_harness` and `github` configured together:
 All transports share the same journal/registry; REST/MCP token scopes are
 derived from `read_only`: read tools use `read` scope; write tools use `write`
 scope. The same `github.*` operations are available over Google Docs/Sheets
-mailboxes; pair `GEM_GITHUB.md` with `GEM.md` or `GEM_SHEETS.md` for Gemini.
+mailboxes; use the [primus-dev skill](skills/primus-dev/SKILL.md) with Gemini.
 Over MCP, tool names become `github_issue_get`, `github_actions_job_log`, etc.
 
 ### stdin example

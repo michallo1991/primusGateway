@@ -50,15 +50,25 @@ read-only Git tools and Git commands, also use [GIT.md](GIT.md).
   you have enough: `agent.read` default 8,000, **max 16,000**; `agent.list`
   default 200; `agent.search` default 25, max 50. A whole response paged by the
   gateway is a different thing: see the mailbox instructions (`response.page`).
-- `agent.exec`, `agent.apply` and `agent.task_status` wait on completion: pass
-  the maximum `wait: 20` when you need the command or checks to finish, so the
-  call returns as soon as it finishes (or after 20 s) instead of costing extra
-  mailbox polls. Use a smaller `wait` only when you want to keep doing other
-  work.
+- If your chat can read the gateway session folder directly, read
+  `repo-map.md` first: it has the file tree with sizes, branch status versus
+  `origin/main` and open pull requests, saving a mailbox round. It may be stale
+  compared with the live repository; use `agent.info.git` to confirm freshness.
 - Start with `agent.info`. It lists configured workspace aliases, capabilities
   (`read`, `write`, `exec`, `shell`, tasks), allowed `argv[0]` command tokens
   (use them verbatim; an entry may be an absolute executable path), timeout and
-  output limits. It deliberately does not reveal workspace paths or patterns.
+  output limits, preconfigured check names (`checks`) and the local Git status
+  (`git`: branch, HEAD, `origin/main`, `ahead`, `behind`, `stale`, `dirty`). When
+  `git` reports `behind > 0` or `stale: true`, the worktree is older than the
+  locally known `origin/main`; report that before drawing conclusions from stale
+  files instead of working around it with `git show`. It deliberately does not
+  reveal workspace paths or patterns.
+- `agent.exec`, `agent.apply`, `agent.check` and `agent.task_status` wait on
+  completion: pass the maximum `wait: 20` when you need the command or checks to
+  finish, so the call returns as soon as it finishes (or after 20 s) instead of
+  costing extra mailbox polls. Use a smaller `wait` only when you want to keep
+  doing other work. Prefer a configured `agent.check` preset from
+  `agent.info.checks` over ad-hoc `python -c` commands.
 
 ## Argument cheat sheet
 
@@ -69,16 +79,17 @@ unavailable whatever this table says.
 | Tool | Arguments |
 | --- | --- |
 | `agent.info` | none |
-| `agent.list` | `workspace`, `path?`, `recursive?`, `limit?` (default 200: ask for 200), `offset?`, `task?` |
-| `agent.read` | `workspace`, `path`, `offset?`, `limit?` (default 8000, **max 16000**: ask for 16000), `task?` |
+| `agent.list` | `workspace`, `path?`, `recursive?`, `limit?` (default 200: ask for 200), `offset?`, `glob?`, `names_only?` (path strings only), `task?` |
+| `agent.read` | `workspace`, `path`, `offset?`, `limit?` (default 8000, **max 16000**: ask for 16000), `start_line?`, `end_line?` (1-based, inclusive), `task?` |
 | `agent.search` | `workspace`, `query`, `path?`, `case_sensitive?`, `limit?` (default 25, max 50: ask for 50), `offset?`, `task?` |
 | `agent.write` | `workspace`, `path`, `content`, `overwrite?`, `expected_sha256?` |
 | `agent.edit` | `workspace`, `path`, `old_text`, `new_text`, `replace_all?`, `expected_sha256?` |
 | `agent.apply` | `workspace`, `task`, `changes`, `message?`, `checks?`, `wait?` (0-20) |
 | `agent.task_status` | `workspace`, `task`, `wait?` (0-20), `offset?`, `limit?` (max 16000) |
 | `agent.tasks` | `workspace` |
-| `agent.exec` | `workspace`, `argv` or `command`, `cwd?`, `timeout?`, `wait?` (0-20) |
-| `agent.job_status` | `job_id`, `offset?`, `limit?` (max 16000) |
+| `agent.exec` | `workspace`, `argv` or `command`, `cwd?`, `timeout?`, `wait?` (0-20); first output page up to 32000 chars |
+| `agent.check` | `workspace`, `checks?` (configured names; default all), `wait?` (0-20) |
+| `agent.job_status` | `job_id`, `offset?`, `limit?` (max 64000, default 16000) |
 | `agent.jobs` | `workspace?`, `limit?` |
 | `agent.job_cancel` | `job_id` |
 
@@ -92,10 +103,13 @@ Tools you are not offered stay unavailable whatever the table says.
    Keep steps small enough to fit mailbox messages and a single chat turn.
 2. **Inspect.** Use `tools.batch` to combine independent `agent.read`,
    `agent.search` and `agent.list` calls. Use `agent.list` (non-recursive first;
-   use `recursive` only when needed), `agent.search` for text, and `agent.read`
-   with `offset`/`limit` for files. Read a file before editing it and note the
-   returned full-file `sha256`. Check `truncated`, `next`, `skipped_files` and
-   binary/encoding errors; never assume an unseen part.
+   use `recursive` only when needed; add `glob` and `names_only: true` to keep
+   listings tiny; build caches such as `__pycache__`, `node_modules`, `dist` and
+   `.venv` are skipped by default), `agent.search` for text, and `agent.read`
+   with `offset`/`limit` or `start_line`/`end_line` (1-based, inclusive; use the
+   line numbers returned by `agent.search`). Read a file before editing it and
+   note the returned full-file `sha256`. Check `truncated`, `next`,
+   `skipped_files` and binary/encoding errors; never assume an unseen part.
 3. **Edit.** Use `agent.edit` for exact, unique replacements of existing text
    (`old_text` -> `new_text`, optional `replace_all`) and pass the latest
    `expected_sha256` when you have it. If `edit_no_match` or `edit_not_unique`
@@ -103,15 +117,19 @@ Tools you are not offered stay unavailable whatever the table says.
    occurs, re-read the file and reconsider before writing. Use `agent.write`
    for new files; use `overwrite: true` only when deliberately replacing a
    whole file. Keep changes within the requested task and writable paths.
-4. **Run and verify.** Use `agent.exec` with `argv` (for example
-   `{"workspace":"project","argv":["python","-m","pytest","-q"],"wait":20}`) so
-   no shell is involved. Use the `command` form only when `agent.info` shows
+4. **Run and verify.** Prefer `agent.check` with a configured name from
+   `agent.info.checks` (for example `{"workspace":"project","checks":["tests"],"wait":20}`)
+   before writing ad-hoc `python -c` scripts. Otherwise use `agent.exec` with
+   `argv` (for example `{"workspace":"project","argv":["python","-m","pytest","-q"],"wait":20}`)
+   so no shell is involved. Use the `command` form only when `agent.info` shows
    `"shell": true` and a shell command is really needed. Set a small `timeout`
    when appropriate; it cannot exceed the workspace limit returned by
-   `agent.info`. Choose `cwd` within the workspace when needed.
+   `agent.info`. Choose `cwd` within the workspace when needed. `agent.exec`
+   returns up to 32,000 output characters per page; use `agent.job_status`
+   (limit up to 64,000) with `next` for the rest.
 5. **Poll jobs.** `agent.exec` may return `status: "running"` with a `job_id`.
    In a later mailbox turn call `agent.job_status` with that `job_id` and
-   `offset`/`limit` (max 16,000). For a running job, `next` is the offset to use
+   `offset`/`limit` (max 64,000). For a running job, `next` is the offset to use
    on the next poll (it can stay at the current output end while waiting for new
    output). Do not poll in a tight loop; re-read the mailbox at its normal pace
    or continue other independent work. Check `status` (`exited`, `timeout`,
@@ -158,14 +176,16 @@ post verbatim when your mailbox protocol expects a different row format:
 
 - `{"op":"tools.call","args":{"tool":"agent.info","arguments":{}}}`
 - `{"op":"tools.batch","args":{"calls":[{"tool":"agent.search","arguments":{"workspace":"project","query":"def main","limit":50}},{"tool":"agent.read","arguments":{"workspace":"project","path":"src/app.py","limit":16000}}]}}`
-- `{"op":"tools.call","args":{"tool":"agent.list","arguments":{"workspace":"project","path":"src","limit":200}}}`
+- `{"op":"tools.call","args":{"tool":"agent.list","arguments":{"workspace":"project","path":"src","limit":200,"recursive":true,"glob":"*.py","names_only":true}}}`
+- `{"op":"tools.call","args":{"tool":"agent.check","arguments":{"workspace":"project","checks":["tests"],"wait":20}}}`
 - `{"op":"tools.call","args":{"tool":"agent.search","arguments":{"workspace":"project","query":"TODO","path":"src","limit":50}}}`
+- `{"op":"tools.call","args":{"tool":"agent.read","arguments":{"workspace":"project","path":"src/app.py","start_line":120,"end_line":180}}}`
 - `{"op":"tools.call","args":{"tool":"agent.read","arguments":{"workspace":"project","path":"src/app.py","limit":16000}}}`
 - `{"op":"tools.call","args":{"tool":"agent.edit","arguments":{"workspace":"project","path":"src/app.py","old_text":"old","new_text":"new","expected_sha256":"<sha256 from agent.read>"}}}`
 - `{"op":"tools.call","args":{"tool":"agent.write","arguments":{"workspace":"project","path":"src/new.py","content":"..."}}}`
 - `{"op":"tools.call","args":{"tool":"agent.apply","arguments":{"workspace":"project","task":"fix-add","message":"Fix add","changes":[{"path":"src/app.py","edits":[{"old_text":"old","new_text":"new"}]}],"wait":20}}}`
 - `{"op":"tools.call","args":{"tool":"agent.exec","arguments":{"workspace":"project","argv":["python","-m","pytest","-q"],"wait":20}}}`
-- `{"op":"tools.call","args":{"tool":"agent.job_status","arguments":{"job_id":"<job_id>","offset":0,"limit":16000}}}`
+- `{"op":"tools.call","args":{"tool":"agent.job_status","arguments":{"job_id":"<job_id>","offset":0,"limit":64000}}}`
 - `{"op":"tools.call","args":{"tool":"agent.job_cancel","arguments":{"job_id":"<job_id>"}}}`
 - `{"op":"tools.call","args":{"tool":"agent.jobs","arguments":{"workspace":"project","limit":20}}}`
 

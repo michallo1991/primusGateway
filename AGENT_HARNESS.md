@@ -86,12 +86,16 @@ python -m primus_gateway `
   --sheets SPREADSHEET_ID --oauth-client C:\Private\oauth-client.json
 ```
 
-Give Gemini the mailbox URL plus:
+Give Gemini the mailbox URL plus the
+[primus-dev skill](skills/primus-dev/SKILL.md), which links all attachments:
 
-- [GEM.md](GEM.md) for the Docs request/response format, or
-  [GEM_SHEETS.md](GEM_SHEETS.md) for the Sheets request/response format;
-- [GEM_AGENT.md](GEM_AGENT.md) for the agent workflow, safety rules and tool
-  usage.
+- [MAILBOX_DOCS.md](skills/primus-dev/MAILBOX_DOCS.md) for the Docs
+  request/response format, or
+  [MAILBOX_SHEETS.md](skills/primus-dev/MAILBOX_SHEETS.md) for Sheets;
+- [AGENT.md](skills/primus-dev/AGENT.md) for the agent workflow, safety rules
+  and tool usage;
+- [GIT.md](skills/primus-dev/GIT.md) and
+  [GITHUB.md](skills/primus-dev/GITHUB.md) for `git.*` and `github.*` tools.
 
 The gateway remains behind the existing transports; Gemini never connects to a
 listener on the worker. Existing tool policy can further restrict exact tool
@@ -427,7 +431,8 @@ Over MCP, names use underscores: `agent_info`, `agent_read`, `agent_exec`,
 
 Use the standard mailbox request format (`REQUEST-...` paragraph or Requests
 row) with `tools.call` and `{"tool":"agent.*","arguments":{...}}`, including
-`GEM_AGENT.md` in the Gemini instructions. Long-running commands return a
+[skills/primus-dev/AGENT.md](skills/primus-dev/AGENT.md) in the Gemini
+instructions. Long-running commands return a
 `job_id` while still `running`; later chat turns call `agent.job_status` with
 the same `job_id` until `exited`/`timeout`/`cancelled`. Every request gets a
 fresh mailbox request ID; only exact retries preserve the ID and JSON text.

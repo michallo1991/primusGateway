@@ -57,7 +57,8 @@ python -m primus_gateway --repo C:\Projects\Example --allow README.md `
 
 Keep service-account keys outside repositories and owner-only (`chmod 600` on
 POSIX). Give the account editor access to a fresh private document. Use
-[GEM.md](../GEM.md) in a Gemini chat that can read and append Google Docs.
+[skills/primus-dev/MAILBOX_DOCS.md](../skills/primus-dev/MAILBOX_DOCS.md) in a
+Gemini chat that can read and append Google Docs.
 
 **Mailbox behaviour:** every document editor can issue requests and every
 reader can see responses; Google retains document version history. A document
@@ -79,8 +80,10 @@ python -m primus_gateway --create-sheets "Primus Gateway" `
   --oauth-client C:\Private\oauth-client.json --repo C:\Projects\Example --allow README.md
 ```
 
-The command prints a mailbox URL. Put that URL into Gemini with
-[GEM_SHEETS.md](../GEM_SHEETS.md). Restart with `--sheets ID_OR_LINK` instead
+The command prints a mailbox URL. Put that URL into Gemini with the
+[primus-dev skill](../skills/primus-dev/SKILL.md) and its
+[MAILBOX_SHEETS.md](../skills/primus-dev/MAILBOX_SHEETS.md) attachment.
+Restart with `--sheets ID_OR_LINK` instead
 of `--create-sheets`; never create a new mailbox merely to restart. OAuth can
 access sheets created/authorized for this application. For an existing private
 spreadsheet, a dedicated service account with editor access can use
