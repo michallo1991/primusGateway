@@ -70,7 +70,7 @@ class NewSessionTest(unittest.TestCase):
         self.assertEqual(session["title"].split(" — ")[0], "Primus Gateway")
         command = session["gateway_command"]
         for flag in ("--sheets", "sheet-123", "--database", str(session_dir / "rpc.sqlite3"),
-                     "--sheets-max-response", "100000", "--sheets-spill", "15000",
+                     "--sheets-max-response", "100000", "--sheets-spill", str(new_session.SPILL_DEFAULT),
                      "--compact-sheets", "--adaptive-poll", "--archive-sheets",
                      "--repo-map", str(session_dir / "repo-map.md"),
                      "--worktree", str(session_dir / "worktree")):

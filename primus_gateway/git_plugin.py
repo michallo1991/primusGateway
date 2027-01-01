@@ -10,6 +10,16 @@ from .core import ToolError
 
 SHA = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})")
 MAX_OFFSET = 100000
+DEFAULT_TREE_LIMIT = 200
+MAX_TREE_LIMIT = 500
+DEFAULT_READ_CHARS = 8000
+MAX_READ_CHARS = 16000
+DEFAULT_LOG_LIMIT = 10
+MAX_LOG_LIMIT = 50
+DEFAULT_DIFF_CHARS = 8000
+MAX_DIFF_CHARS = 16000
+DEFAULT_SEARCH_LIMIT = 25
+MAX_SEARCH_LIMIT = 50
 
 
 class GitPlugin:
@@ -94,19 +104,27 @@ class GitPlugin:
             raise ToolError("invalid_arguments")
         return value
 
+    @staticmethod
+    def limit(args, default, maximum):
+        value = args.get("limit", default)
+        if type(value) is not int or not 1 <= value <= maximum:
+            raise ToolError("invalid_arguments")
+        return value
+
     def tree(self, args):
-        if set(args) - {"sha", "offset"}:
+        if set(args) - {"sha", "offset", "limit"}:
             raise ToolError("invalid_arguments")
         sha = self.revision(args)
         offset = self.offset(args)
+        limit = self.limit(args, DEFAULT_TREE_LIMIT, MAX_TREE_LIMIT)
         # Keep memory and response size bounded even for very large repositories.
-        rows = list(islice(self.entries(sha), offset, offset + 13))
-        paths = [path for path, _, _ in rows[:12]]
+        rows = list(islice(self.entries(sha), offset, offset + limit + 1))
+        paths = [path for path, _, _ in rows[:limit]]
         return {"sha": sha, "paths": paths,
-                "next": offset + 12 if len(rows) > 12 else None}
+                "next": offset + limit if len(rows) > limit else None}
 
     def read(self, args):
-        if (set(args) - {"sha", "path", "offset"}
+        if (set(args) - {"sha", "path", "offset", "limit"}
                 or not isinstance(args.get("path"), str)):
             raise ToolError("invalid_arguments")
         sha, offset = self.revision(args), self.offset(args)
@@ -126,7 +144,8 @@ class GitPlugin:
             raise ToolError("not_text") from None
         if "\0" in text:
             raise ToolError("not_text")
-        page = text[offset:offset + 2000]
+        limit = self.limit(args, DEFAULT_READ_CHARS, MAX_READ_CHARS)
+        page = text[offset:offset + limit]
         return {"sha": sha, "path": path, "text": page,
                 "next": offset + len(page) if offset + len(page) < len(text) else None}
 
@@ -134,9 +153,7 @@ class GitPlugin:
         if set(args) - {"sha", "offset", "limit"}:
             raise ToolError("invalid_arguments")
         sha, offset = self.revision(args), self.offset(args)
-        limit = args.get("limit", 10)
-        if type(limit) is not int or not 1 <= limit <= 10:
-            raise ToolError("invalid_arguments")
+        limit = self.limit(args, DEFAULT_LOG_LIMIT, MAX_LOG_LIMIT)
         raw = self.git(
             "log", "--no-decorate", "--no-show-signature",
             "--max-count=" + str(limit + 1), "--skip=" + str(offset),
@@ -155,9 +172,10 @@ class GitPlugin:
                 "next": offset + len(page) if len(rows) > limit else None}
 
     def diff(self, args):
-        if set(args) - {"sha", "base", "path"} or not isinstance(args.get("base"), str):
+        if set(args) - {"sha", "base", "path", "limit"} or not isinstance(args.get("base"), str):
             raise ToolError("invalid_arguments")
         sha = self.revision(args)
+        limit = self.limit(args, DEFAULT_DIFF_CHARS, MAX_DIFF_CHARS)
         base = args["base"]
         if not SHA.fullmatch(base):
             raise ToolError("commit_sha_required")
@@ -188,12 +206,13 @@ class GitPlugin:
             "--no-color", "--no-renames", "--unified=2", base, sha, "--", *pathspecs,
         ).decode("utf-8", "replace")
         return {"base": base, "sha": sha, "files": len(paths),
-                "diff": raw[:4000], "truncated": len(raw) > 4000}
+                "diff": raw[:limit], "truncated": len(raw) > limit}
 
     def search(self, args):
-        if set(args) - {"sha", "query", "offset"} or not isinstance(args.get("query"), str):
+        if set(args) - {"sha", "query", "offset", "limit"} or not isinstance(args.get("query"), str):
             raise ToolError("invalid_arguments")
         sha, offset = self.revision(args), self.offset(args)
+        limit = self.limit(args, DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT)
         query = args["query"].strip().casefold()
         if not query or len(query) > 200:
             raise ToolError("invalid_arguments")
@@ -222,12 +241,12 @@ class GitPlugin:
                 if query in line.casefold():
                     matches.append({"path": path, "line": line_number,
                                     "text": line[:160]})
-                    if len(matches) > offset + 8:
+                    if len(matches) > offset + limit:
                         break
-            if len(matches) > offset + 8:
+            if len(matches) > offset + limit:
                 break
-        page = matches[offset:offset + 8]
-        more = len(matches) > offset + 8
+        page = matches[offset:offset + limit]
+        more = len(matches) > offset + limit
         return {"sha": sha, "query": query, "matches": page,
                 "next": offset + len(page) if more else None,
                 "truncated": truncated, "skipped_files": skipped_files}
@@ -236,15 +255,15 @@ class GitPlugin:
         definitions = [
             ("git.head", self.head, "Get current commit SHA.", {}, []),
             ("git.tree", self.tree, "List allowed committed paths.",
-             {"sha": "string", "offset": "integer"}, ["sha"]),
+             {"sha": "string", "offset": "integer", "limit": "integer"}, ["sha"]),
             ("git.read", self.read, "Read committed UTF-8 text in pages.",
-             {"sha": "string", "path": "string", "offset": "integer"}, ["sha", "path"]),
+             {"sha": "string", "path": "string", "offset": "integer", "limit": "integer"}, ["sha", "path"]),
             ("git.search", self.search, "Search allowed committed text files.",
-             {"sha": "string", "query": "string", "offset": "integer"}, ["sha", "query"]),
+             {"sha": "string", "query": "string", "offset": "integer", "limit": "integer"}, ["sha", "query"]),
             ("git.log", self.log, "Read recent commit summaries from the current branch.",
              {"sha": "string", "offset": "integer", "limit": "integer"}, ["sha"]),
             ("git.diff", self.diff, "Compare the current commit with an ancestor, limited to allowed paths.",
-             {"sha": "string", "base": "string", "path": "string"}, ["sha", "base"]),
+             {"sha": "string", "base": "string", "path": "string", "limit": "integer"}, ["sha", "base"]),
         ]
         for name, fn, description, fields, required in definitions:
             schema = {

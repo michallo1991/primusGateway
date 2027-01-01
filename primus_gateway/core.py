@@ -636,6 +636,9 @@ class Gateway:
             return response
         return {"result": self._paged(request_id, full, 1)}
 
+    def fit(self, request_id, response):
+        return self._fit(request_id, response)
+
     def _replay_safe(self, raw):
         try:
             request = json.loads(raw)
@@ -645,7 +648,7 @@ class Gateway:
         except (ValueError, KeyError, TypeError):
             return False
 
-    def handle(self, request_id, raw, *, owner=None):
+    def handle(self, request_id, raw, *, owner=None, page=True):
         if not isinstance(request_id, str) or not ID.fullmatch(request_id) or not isinstance(raw, str):
             return {"error": "invalid_request"}
         try:
@@ -670,7 +673,7 @@ class Gateway:
                 if row[2] != owner or row[0] != digest:
                     return {"error": "request_id_conflict"}
                 if row[1]:
-                    return self._fit(request_id, json.loads(row[1]))
+                    return self._fit(request_id, json.loads(row[1])) if page else json.loads(row[1])
                 # Reserved but never completed (crash between the tool and the journal write).
                 # Only a tool that is itself idempotent per request ID may be run again; for it
                 # the retry replays its own durable receipt instead of repeating the effect.
@@ -724,7 +727,7 @@ class Gateway:
             # The reservation remains; a retry must not repeat a possibly
             # completed side effect.
             return {"error": "outcome_unknown"}
-        return self._fit(request_id, response)
+        return self._fit(request_id, response) if page else response
 
     def responses(self, body, limit=8):
         """One response per unambiguous pending ID. Ignore prose and edited duplicates."""

@@ -116,5 +116,23 @@ class SpillTest(unittest.TestCase):
         self.assertEqual(len(self.session.uploads), 0)
 
 
+    def test_response_above_max_response_spills_unpaged_and_falls_back_to_paging(self):
+        self.registry.add("demo.huge", lambda a: {"text": "h" * 50000},
+                          "huge", {}, enabled=True, read_only=True)
+        self.request("huge", tool="demo.huge")
+        transport = SheetsTransport(self.session, "abc", compact=True,
+                                    spill=spill.DEFAULT_THRESHOLD)
+        self.assertEqual(transport.poll(self.gateway), 1)
+        self.assertEqual(len(self.session.uploads), 1)
+        uploaded = self.session.uploads[0]["data"]
+        self.assertNotIn(b'"paged"', uploaded)
+        self.assertIn(b"h" * 50000, uploaded)
+        self.request("huge2", tool="demo.huge")
+        self.session.fail_upload = True
+        self.assertEqual(transport.poll(self.gateway), 1)
+        decoded = responses_from(self.session.responses)["huge2"][1]
+        self.assertIn("paged", decoded["result"])
+
+
 if __name__ == "__main__":
     unittest.main()

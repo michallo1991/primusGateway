@@ -31,7 +31,7 @@ Or, after installation, `primus-gateway-new-session ...` does the same.
 5. Starts the gateway with:
 
    - `--sheets <new-id>`, `--sheets-max-response 100000`
-   - compact Unicode response cells and `--sheets-spill 15000`
+   - compact Unicode response cells and `--sheets-spill 1500`
    - `--adaptive-poll` and `--archive-sheets`
    - `--repo-map <session>/repo-map.md`
    - `--worktree <session>/worktree`
@@ -67,7 +67,7 @@ starting the gateway.
 | `--no-fetch` | Do not run `git fetch`; use the locally known `origin/main`. |
 | `--no-worktree` | Serve the repository checkout directly (no new worktree). |
 | `--no-agent` | Do not generate `agent-harness.json`. |
-| `--spill-bytes N` | Drive spill threshold; default 15000, `0` disables spill files. |
+| `--spill-bytes N` | Drive spill threshold; default 1500, `0` disables spill files. |
 | `--spill-folder ID` | Optional Drive folder for spilled responses. |
 | `--no-archive` | Disable automatic archival of old answered mailbox rows. |
 | `--ascii-cells` | Use legacy ASCII response cells instead of compact Unicode. |

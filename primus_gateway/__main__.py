@@ -100,7 +100,7 @@ def main(argv=None, *, report=None, reconnect=False):
                              % (PAGING_THRESHOLD, MAX_RESPONSE, MIN_RESPONSE, RESPONSE_CEILING))
     parser.add_argument("--sheets-spill", type=int, metavar="BYTES", default=None,
                         help="Spill Sheets responses above BYTES to one private Drive JSON file "
-                             "and put only a pointer in Responses; default 15000 with OAuth "
+                             "and put only a pointer in Responses; default 1500 with OAuth "
                              "(disabled for a service-account key), 0 disables")
     parser.add_argument("--no-sheets-spill", action="store_true",
                         help="Disable Drive spill files (keep full response rows in Sheets)")
@@ -507,9 +507,10 @@ def main(argv=None, *, report=None, reconnect=False):
                 log("Worker started; mailbox lock acquired.")
                 schedule = PollSchedule(adaptive=args.adaptive_poll)
                 if args.sheets:
+                    from .spill import DEFAULT_THRESHOLD as SPILL_DEFAULT
                     spill = (0 if args.no_sheets_spill else
                              (args.sheets_spill if args.sheets_spill is not None
-                              else (0 if args.key else 15000)))
+                              else (0 if args.key else SPILL_DEFAULT)))
                     transport = SheetsTransport(
                         session, args.sheets,
                         compact=(args.compact_sheets or not args.ascii_sheets),

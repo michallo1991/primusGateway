@@ -16,6 +16,8 @@ from .core import wire_encode
 UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files"
 VIEW_URL = "https://drive.google.com/file/d/%s/view"
 MIME = "application/json"
+DEFAULT_THRESHOLD = 1_500
+MAX_SPILL_BYTES = 4_000_000
 
 
 def setup(db):
@@ -55,7 +57,7 @@ def envelope(rid, file_id, url, size, checksum):
         "bytes": size,
         "sha256": checksum,
         "format": MIME,
-        "hint": "Read this Drive file once for the complete JSON RPC response.",
+        "hint": "Read Drive file for full JSON response.",
     }}}
 
 
@@ -103,7 +105,7 @@ def spill_answer(db, channel, session, rid, raw, response, *, threshold, folder=
         return response
     data = payload(response)
     size = len(data)
-    if size <= threshold:
+    if size <= threshold or size > MAX_SPILL_BYTES:
         return response
     digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
     checksum = hashlib.sha256(data).hexdigest()

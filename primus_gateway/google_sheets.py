@@ -483,19 +483,26 @@ class SheetsTransport:
             if outbox and time.monotonic() - outbox_started >= APPEND_FLUSH_SECONDS:
                 flush()
             rpc_started = time.monotonic()
-            answer = gateway.handle(rid, raw)
+            unpaged = bool(self.spill and hasattr(gateway, "fit"))
+            answer = (gateway.handle(rid, raw, page=False) if unpaged
+                      else gateway.handle(rid, raw))
+            spilled = False
             if self.spill:
                 try:
                     from .spill import spill_answer
-                    answer = spill_answer(
+                    candidate = spill_answer(
                         gateway.db, gateway.channel, self.session, rid, raw, answer,
                         threshold=self.spill, folder=self.spill_folder, report=self.report)
+                    spilled = candidate is not answer
+                    answer = candidate
                 except Exception as exc:
                     # Drive may be unavailable or lack permission; the normal
                     # Responses rows are still complete and authoritative.
                     if self.report:
                         self.report("Sheets | %s | spill failed: %s"
                                     % (rid, type(exc).__name__))
+            if unpaged and not spilled:
+                answer = gateway.fit(rid, answer)
             rows = response_rows(rid, raw, answer, compact=self.compact)
             rpc_ms = round((time.monotonic() - rpc_started) * 1000)
             row_chars = _chars(rows)
