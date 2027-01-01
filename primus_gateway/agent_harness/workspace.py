@@ -41,8 +41,18 @@ MAX_LIST_ENTRIES = 10_000
 DEFAULT_READ = ("*",)
 WORKSPACE_KEYS = frozenset({
     "root", "description", "read", "write", "exclude", "commands",
-    "shell", "timeout", "max_output", "tasks",
+    "shell", "timeout", "max_output", "tasks", "checks",
 })
+
+# Build and tool caches are never useful to a model listing/searching a
+# checkout. They are skipped by agent.list and agent.search even when read
+# patterns would otherwise match; an explicit agent.read of a path still works.
+DEFAULT_EXCLUDED_DIRS = frozenset({
+    "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox",
+    ".nox", ".venv", "venv", "node_modules", "dist", "build", ".next",
+    ".nuxt", ".cache", ".parcel-cache", ".turbo",
+})
+DEFAULT_EXCLUDED_SUFFIXES = (".pyc", ".pyo")
 
 # Always excluded, even if a broad allow pattern would otherwise match.
 BLOCKED_DIRS = frozenset({
@@ -160,6 +170,10 @@ class Workspace:
                 or not 1024 <= max_output <= MAX_OUTPUT_BYTES):
             raise ValueError("invalid workspace max_output")
         self.max_output = max_output
+        self.checks = {}
+        if "checks" in raw:
+            from .tasks import parse_checks
+            self.checks = parse_checks(raw["checks"], timeout)
         self.tasks = None
         if "tasks" in raw:
             from .tasks import TaskConfig
@@ -196,6 +210,14 @@ class Workspace:
         return names
 
     def public_info(self):
+        check_names = list(self.checks)
+        if self.tasks is not None:
+            check_names.extend(name for name in self.tasks.checks if name not in check_names)
+        try:
+            from ..worktrees import git_state
+            git = git_state(self.root)
+        except Exception:
+            git = None
         return {
             "alias": self.alias,
             "description": self.description,
@@ -207,7 +229,9 @@ class Workspace:
             "timeout": self.timeout,
             "max_output": self.max_output,
             "tasks": self.tasks is not None,
-            "checks": list(self.tasks.checks) if self.tasks is not None else [],
+            "checks": check_names,
+            "check": bool(self.checks),
+            "git": git,
         }
 
     # -- path and pattern policy ----------------------------------------
@@ -248,6 +272,30 @@ class Workspace:
             return True
         if name in SENSITIVE_NAMES or name.endswith(SENSITIVE_SUFFIXES):
             return True
+        return False
+
+    @staticmethod
+    def _default_ignored(rel):
+        if not rel:
+            return False
+        parts = rel.split("/")
+        if any(part.casefold() in DEFAULT_EXCLUDED_DIRS for part in parts):
+            return True
+        return parts[-1].casefold().endswith(DEFAULT_EXCLUDED_SUFFIXES)
+
+    @classmethod
+    def _glob_matches(cls, rel, base_rel, pattern):
+        pattern = pattern.replace("\\", "/")
+        candidates = [rel]
+        if base_rel and rel.startswith(base_rel + "/"):
+            candidates.append(rel[len(base_rel) + 1:])
+        if "/" not in pattern:
+            candidates.append(rel.rsplit("/", 1)[-1])
+        for name in candidates:
+            if _match(name, pattern):
+                return True
+            if pattern.startswith("**/") and _match(name, pattern[3:]):
+                return True
         return False
 
     def _excluded(self, rel):
@@ -446,7 +494,11 @@ class Workspace:
         entries.sort(key=lambda item: item.name.casefold())
         return entries, overflow
 
-    def list_entries(self, path="", *, recursive=False, offset=0, limit=50):
+    def list_entries(self, path="", *, recursive=False, offset=0, limit=50,
+                     glob=None, names_only=False):
+        if glob is not None and (not isinstance(glob, str) or not 1 <= len(glob) <= 256
+                                 or _has_control(glob)):
+            raise ToolError("invalid_arguments")
         base, base_rel = self.resolve_dir(path)
         rows = []
         scanned = 0
@@ -471,7 +523,7 @@ class Workspace:
                 except OSError:
                     continue
                 rel = child_rel(directory_rel, entry.name)
-                if self._blocked(rel) or self._excluded(rel):
+                if self._blocked(rel) or self._excluded(rel) or self._default_ignored(rel):
                     continue
                 try:
                     is_dir = entry.is_dir(follow_symlinks=False)
@@ -495,22 +547,26 @@ class Workspace:
             return True
 
         visit(base, base_rel, bool(recursive))
-        if recursive:
-            rows.sort(key=lambda item: item["path"].casefold())
+        if glob is not None:
+            rows = [row for row in rows
+                    if self._glob_matches(row["path"], base_rel, glob)]
+        rows.sort(key=lambda item: item["path"].casefold())
         page = rows[offset:offset + limit]
         following = offset + len(page)
         more = following < len(rows)
         next_offset = following if more or (truncated_scan and page) else None
+        entries = [row["path"] for row in page] if names_only else page
         return {
             "workspace": self.alias,
             "path": base_rel,
             "recursive": bool(recursive),
-            "entries": page,
+            "entries": entries,
+            "names_only": bool(names_only),
             "next": next_offset,
             "truncated": truncated_scan,
         }
 
-    def read_text(self, path, *, offset=0, limit=4000):
+    def read_text(self, path, *, offset=0, limit=4000, start_line=None, end_line=None):
         resolved, rel = self.resolve_file_for_read(path)
         try:
             with open(resolved, "rb") as handle:
@@ -525,6 +581,44 @@ class Workspace:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             raise ToolError("not_text") from None
+        if start_line is not None or end_line is not None:
+            if (offset not in (0, None)
+                    or not (start_line is None or type(start_line) is int and start_line >= 1)
+                    or not (end_line is None or type(end_line) is int and end_line >= 1)):
+                raise ToolError("invalid_arguments")
+            if start_line is None:
+                start_line = 1
+            if end_line is None:
+                end_line = start_line
+            if end_line < start_line:
+                raise ToolError("invalid_arguments")
+            lines = text.splitlines(keepends=True)
+            total_lines = len(lines)
+            first = start_line
+            last = min(end_line, total_lines)
+            if first > total_lines:
+                chunk = ""
+                actual_end = total_lines
+                char_offset = len(text)
+            else:
+                chunk = "".join(lines[first - 1:last])
+                actual_end = last
+                char_offset = len("".join(lines[:first - 1]))
+            following = char_offset + len(chunk)
+            next_offset = following if following < len(text) else None
+            return {
+                "workspace": self.alias,
+                "path": rel,
+                "size": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "offset": char_offset,
+                "start_line": start_line,
+                "end_line": actual_end,
+                "total_lines": total_lines,
+                "text": chunk,
+                "next": next_offset,
+                "truncated": next_offset is not None,
+            }
         chunk = text[offset:offset + limit]
         following = offset + len(chunk)
         next_offset = following if following < len(text) else None
@@ -579,7 +673,7 @@ class Workspace:
                         is_file = entry.is_file(follow_symlinks=False)
                     except OSError:
                         continue
-                    if self._blocked(rel) or self._excluded(rel):
+                    if self._blocked(rel) or self._excluded(rel) or self._default_ignored(rel):
                         continue
                     if is_dir:
                         if self._dir_reachable(rel, self.read_patterns):

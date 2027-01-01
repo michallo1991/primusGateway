@@ -101,10 +101,24 @@ a bad request row is quarantined with an `ERROR` response (`0.5.2+`).
 
 Useful options:
 
+- `--max-response N` — page a response above `N` bytes for every transport
+  (range 8,000–1,000,000; default 32,000, or 100,000 for Sheets). Sheets also
+  accept `--sheets-max-response N`, which takes precedence.
 - `--sheets-max-response N` — page a response only above `N` bytes (default
-  100,000, range 32,000–1,000,000). Other transports page at 32,000. Larger
-  values need fewer `response.page` rounds but make the model read longer cell
-  runs; lower it if the model loses or truncates parts.
+  100,000, range 8,000–1,000,000). Other transports page at 32,000. Paged
+  `data` keeps Unicode characters as UTF-8 instead of `\uXXXX` escapes, and
+  non-ASCII pages are byte-bounded so the transport envelope stays below the
+  limit. Larger values need fewer `response.page` rounds; lower it if the model
+  loses or truncates parts.
+- `--sheets-spill N` — spill a successful response above `N` bytes (default
+  15,000 with OAuth; disabled by default for a service-account key unless set)
+  to one private JSON file in Google Drive and put only a small
+  `{"result":{"spilled":{"url":...,"file_id":...,"bytes":...,"sha256":...}}}`
+  pointer in Responses. The file contains the full `{"result": ...}` envelope;
+  link metadata is cached in SQLite, so retries never upload twice. If Drive
+  upload fails, the normal full response rows are written instead.
+  `--no-sheets-spill` disables spilling; `--sheets-spill-folder ID` places files
+  in a shared folder (needed when a service account creates them).
 - `--readback` — mirror responses larger than 12,000 characters into a fresh
   private Docs document, verify the full payload by reading it back, and cache
   only the document link in SQLite. Creation is best-effort between polls.
@@ -114,7 +128,10 @@ Useful options:
 - `--sheets-warn-rows N` — warn when either tab reaches `N` rows (default 3000
   of the 4000 limit, `0` disables), repeated every 10 minutes. The warning
   reports row counts, size in characters and the oldest unresolved request ID. The size of `Responses` is refreshed by full reads.
-- `--compact-sheets` — use larger Unicode response cells (experimental).
+- `--compact-sheets` — use compact Unicode response cells (24,000 characters
+  per cell, no `\uXXXX` escaping). This is now the default for Sheets;
+  `--ascii-sheets` restores the legacy 12,000-character ASCII-escaped cells.
+  Rows from both encodings can coexist in one Responses tab.
 - `--idle-fast-sheets` — legacy idle-only polling that skips historical
   result cells while idle (full audits still occur).
 - `--adaptive-poll` — bounded polling: 2 s after activity, 3 s after two idle

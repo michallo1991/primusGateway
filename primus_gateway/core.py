@@ -29,6 +29,21 @@ def encode(value):
                        separators=(",", ":"), allow_nan=False)
 
 
+def wire_encode(value):
+    """Compact JSON for the wire: non-ASCII text stays UTF-8 instead of \\uXXXX.
+
+    A string with lone surrogates cannot be written as UTF-8, so such values
+    fall back to the ASCII ``encode`` representation.
+    """
+    text = json.dumps(value, ensure_ascii=False, sort_keys=True,
+                      separators=(",", ":"), allow_nan=False)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return encode(value)
+    return text
+
+
 def unique(pairs):
     result = dict(pairs)
     if len(result) != len(pairs):
@@ -559,14 +574,41 @@ class Gateway:
     def close(self):
         self.db.close()
 
+    def _pages(self, full):
+        """Split the UTF-8 wire payload into pages that stay under max_response.
+
+        Non-ASCII pages shrink so that even an ASCII-escaped transport envelope
+        (up to six JSON characters per non-ASCII character) stays within the
+        configured limit. Pure-ASCII payloads keep the full page budget.
+        """
+        raw = full.encode("utf-8")
+        budget = self.page_chars
+        if not full.isascii():
+            budget = max(1024, min(budget, (self.max_response - 1024) // 3))
+        chunks = []
+        start = 0
+        total = len(raw)
+        while start < total:
+            end = min(total, start + budget)
+            while start < end < total and (raw[end] & 0xC0) == 0x80:
+                end -= 1
+            if end == start:  # defensive: a single character larger than budget
+                end = min(total, start + 4)
+                while end < total and (raw[end] & 0xC0) == 0x80:
+                    end += 1
+            chunks.append(raw[start:end].decode("utf-8"))
+            start = end
+        return raw, chunks
+
     def _paged(self, request_id, full, part):
-        size = self.page_chars
-        parts = max(1, -(-len(full) // size))
+        raw, chunks = self._pages(full)
+        parts = len(chunks)
         if not 1 <= part <= parts:
             raise ToolError("invalid_arguments")
-        return {"paged": {"request_id": request_id, "part": part, "parts": parts, "bytes": len(full),
-                          "sha256": hashlib.sha256(full.encode("ascii")).hexdigest(),
-                          "data": full[(part - 1) * size:part * size]}}
+        return {"paged": {"request_id": request_id, "part": part, "parts": parts,
+                          "bytes": len(raw),
+                          "sha256": hashlib.sha256(raw).hexdigest(),
+                          "data": chunks[part - 1]}}
 
     def _page_op(self, args, owner):
         if (set(args) != {"request_id", "part"} or not isinstance(args["request_id"], str)
@@ -579,7 +621,9 @@ class Gateway:
         ).fetchone()
         if not row or not row[0]:
             raise ToolError("unknown_request")
-        return self._paged(args["request_id"], row[0], args["part"])
+        # The journal keeps the canonical ASCII encoding; re-encode the same
+        # value into the compact UTF-8 wire form used by the first page.
+        return self._paged(args["request_id"], wire_encode(json.loads(row[0])), args["part"])
 
     def _fit(self, request_id, response):
         """The response itself, or its first page when it exceeds max_response.
@@ -587,7 +631,7 @@ class Gateway:
         The journal keeps the complete result, so a large answer is never lost and a
         retry with the same ID returns the same pages.
         """
-        full = encode(response)
+        full = wire_encode(response)
         if len(full.encode("utf-8")) <= self.max_response:
             return response
         return {"result": self._paged(request_id, full, 1)}
@@ -703,7 +747,7 @@ class Gateway:
                 self.handle(rid, next(iter(payloads)))
                 if len(payloads) == 1 else {"error": "request_id_conflict"}
             )
-            result.append(f"RESPONSE-{rid}: {encode(response)}")
+            result.append(f"RESPONSE-{rid}: {wire_encode(response)}")
             if len(result) >= limit:
                 break
         return result

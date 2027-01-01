@@ -43,6 +43,33 @@ _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 _SHA = re.compile(r"[0-9a-f]{40,64}")
 
 
+def parse_checks(raw, default_timeout):
+    """Validate named command presets (workspace ``checks`` and task checks)."""
+    if not isinstance(raw, dict) or len(raw) > MAX_CHECKS:
+        raise ValueError("invalid task checks")
+    checks = {}
+    for name, spec in raw.items():
+        if (not isinstance(name, str) or not re.fullmatch(CHECK_NAME, name)
+                or not isinstance(spec, dict) or set(spec) - CHECK_KEYS):
+            raise ValueError("invalid task check")
+        argv = spec.get("argv")
+        if (not isinstance(argv, list) or not 1 <= len(argv) <= 128
+                or any(not isinstance(item, str) or not 1 <= len(item) <= 4096
+                       or _has_control(item) for item in argv)):
+            raise ValueError("invalid task check argv")
+        timeout = spec.get("timeout", default_timeout)
+        if type(timeout) is not int or not 1 <= timeout <= MAX_CHECK_TIMEOUT:
+            raise ValueError("invalid task check timeout")
+        env = spec.get("env", {})
+        if (not isinstance(env, dict) or len(env) > 32
+                or any(not isinstance(key, str) or not _ENV_NAME.fullmatch(key)
+                       or not isinstance(item, str) or len(item) > 4096
+                       or "\0" in item for key, item in env.items())):
+            raise ValueError("invalid task check env")
+        checks[name] = {"argv": list(argv), "timeout": timeout, "env": dict(env)}
+    return checks
+
+
 class TaskConfig:
     """Validated ``tasks`` section of one workspace."""
 
@@ -68,29 +95,7 @@ class TaskConfig:
         if (not isinstance(base, str) or not _BASE.fullmatch(base) or ".." in base):
             raise ValueError("invalid task base revision")
         self.base = base
-        checks = raw.get("checks", {})
-        if not isinstance(checks, dict) or len(checks) > MAX_CHECKS:
-            raise ValueError("invalid task checks")
-        self.checks = {}
-        for name, spec in checks.items():
-            if (not isinstance(name, str) or not re.fullmatch(CHECK_NAME, name)
-                    or not isinstance(spec, dict) or set(spec) - CHECK_KEYS):
-                raise ValueError("invalid task check")
-            argv = spec.get("argv")
-            if (not isinstance(argv, list) or not 1 <= len(argv) <= 128
-                    or any(not isinstance(item, str) or not 1 <= len(item) <= 4096
-                           or _has_control(item) for item in argv)):
-                raise ValueError("invalid task check argv")
-            timeout = spec.get("timeout", default_timeout)
-            if type(timeout) is not int or not 1 <= timeout <= MAX_CHECK_TIMEOUT:
-                raise ValueError("invalid task check timeout")
-            env = spec.get("env", {})
-            if (not isinstance(env, dict) or len(env) > 32
-                    or any(not isinstance(key, str) or not _ENV_NAME.fullmatch(key)
-                           or not isinstance(item, str) or len(item) > 4096
-                           or "\0" in item for key, item in env.items())):
-                raise ValueError("invalid task check env")
-            self.checks[name] = {"argv": list(argv), "timeout": timeout, "env": dict(env)}
+        self.checks = parse_checks(raw.get("checks", {}), default_timeout)
 
 
 class CheckRuns:

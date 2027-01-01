@@ -31,7 +31,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from . import PROTOCOL, RELEASE
-from .core import MAX_BATCH_CALLS, MAX_REQUEST, PAGE_TOOL, Gateway, ToolError, encode, unique
+from .core import (MAX_BATCH_CALLS, MAX_REQUEST, PAGE_TOOL, Gateway, ToolError,
+                   encode, unique, wire_encode)
 
 MAX_TOKEN_LENGTH = 256
 MAX_TOOL_NAME_LENGTH = 200
@@ -473,10 +474,10 @@ class RestRequestHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         try:
-            data = encode(payload).encode("utf-8")
+            data = wire_encode(payload).encode("utf-8")
         except (TypeError, ValueError):
-            status, data = 500, encode({"error": "internal_error",
-                                        "message": "unexpected server error"}).encode("utf-8")
+            status, data = 500, wire_encode({"error": "internal_error",
+                                             "message": "unexpected server error"}).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))

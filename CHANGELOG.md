@@ -38,11 +38,31 @@ semantic versioning intent while remaining an alpha.
   `GITHUB_MODULE.md` and `GEM_GITHUB.md`.
 - `primus-gateway-github-auth` / `primus_gateway.github.credentials` helper for
   storing GitHub API tokens in the OS credential backend.
+- `primus-gateway-new-session` / `python -m primus_gateway.new_session`: creates
+  a new Sheets mailbox, a fresh `origin/main` worktree, optional generated
+  agent-harness config, session `repo-map.md` and starts the gateway with the
+  optimized settings; `--resume DIR` restarts a saved session.
 
 ### Changed
+- Sheets responses use compact Unicode cells by default (24,000 characters,
+  no `\uXXXX` escaping; `--ascii-sheets` restores legacy cells). Large
+  successful results above `--sheets-spill` (default 15,000 bytes) are written
+  once to a private Drive JSON file and Responses carries only a small link
+  pointer; upload failure falls back to normal rows.
+- Paged `result.paged.data` and REST/MCP/Docs output keep Unicode characters as
+  UTF-8; non-ASCII pages are byte-bounded so the transport envelope stays under
+  the response limit.
 - The Sheets mailbox pages a response only above 100,000 bytes (was 32,000), so
   a batch of file reads arrives in one round. `--sheets-max-response` restores
   the old value or raises it. Other transports are unchanged.
+- Startup `repo-map.md` in the session folder (next to `--database`, or
+  `--repo-map PATH`): bounded file tree with sizes, branch status relative to
+  `origin/main` and open pull requests; `--no-repo-map` disables it.
+- Agent harness: `agent.list` skips build/tool caches by default and accepts
+  `glob`/`names_only`; `agent.read` accepts 1-based `start_line`/`end_line`;
+  workspace `checks` presets run via `agent.check`; `agent.exec` returns up to
+  32,000 output characters and `agent.job_status` up to 64,000; `agent.info`
+  reports local Git freshness. GitHub list tools accept `compact`/`fields`.
 - Gemini instructions (`GEM*.md`) document `tools.batch`, `response.page`,
   the `agent.*` arguments, completion waits and pre-rotation Sheets behavior,
   to save mailbox rounds.

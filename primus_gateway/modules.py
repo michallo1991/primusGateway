@@ -255,6 +255,14 @@ class ModuleManager:
             raise RuntimeError("cannot change grants after modules are loaded")
         self.granted.update(normalize_permissions(permissions))
 
+    def module(self, name):
+        """The loaded, enabled module instance named ``name``, or ``None``."""
+        spec = self._specs.get(name)
+        row = self._reports.get(name)
+        if not spec or spec.get("module") is None or not row or row.get("status") != "enabled":
+            return None
+        return spec["module"]
+
     def add(self, module, config=None, *, enabled=True, source="builtin"):
         """Register a module definition/config; loading happens in ``load``."""
         if self._loaded_flag:

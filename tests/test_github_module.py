@@ -418,6 +418,38 @@ class ReadOperationsTest(GitHubCase):
         self.assertEqual(self.error(registry, "github.issue_list", repo="demo", state="bad"),
                          "invalid_arguments")
 
+    def test_compact_and_field_selection_for_list_tools(self):
+        self.route(self.git, "GET", "/repos/octo/widget/issues", 200, [self.ISSUE, self.PR])
+        self.route(self.git, "GET", "/repos/octo/widget/pulls", 200, [self.PR])
+        self.route(self.git, "GET", "/repos/octo/widget/actions/runs", 200,
+                   {"total_count": 1, "workflow_runs": [self.RUN]})
+        registry, _ = self.build(write=False)
+        issues = self.call(registry, "github.issue_list", repo="demo", compact=True)
+        self.assertEqual(set(issues["issues"][0]),
+                         {"number", "state", "labels", "title", "updated_at"})
+        picked = self.call(registry, "github.issue_list", repo="demo",
+                           fields=["number", "title"])
+        self.assertEqual(set(picked["issues"][0]), {"number", "title"})
+        pulls = self.call(registry, "github.pr_list", repo="demo", compact=True)
+        self.assertEqual(set(pulls["pulls"][0]),
+                         {"number", "state", "draft", "title", "head_ref",
+                          "base_ref", "updated_at"})
+        runs = self.call(registry, "github.actions_runs", repo="demo", compact=True)
+        self.assertEqual(set(runs["runs"][0]),
+                         {"id", "name", "status", "conclusion", "head_branch",
+                          "head_sha", "updated_at"})
+        selected = self.call(registry, "github.actions_runs", repo="demo",
+                             compact=True, fields=["id", "conclusion"])
+        self.assertEqual(selected["runs"], [{"id": 99, "conclusion": "failure"}])
+        for tool, arguments in (
+            ("github.issue_list", {"fields": ["nope"]}),
+            ("github.issue_list", {"compact": "yes"}),
+            ("github.pr_list", {"fields": []}),
+        ):
+            with self.subTest(tool=tool, arguments=arguments):
+                self.assertEqual(self.error(registry, tool, repo="demo", **arguments),
+                                 "invalid_arguments")
+
     def test_pr_list_get_files_and_bounds(self):
         self.route(self.git, "GET", "/repos/octo/widget/pulls", 200, [self.PR])
         self.route(self.git, "GET", "/repos/octo/widget/pulls/12", 200, self.PR)

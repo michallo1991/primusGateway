@@ -23,6 +23,7 @@ does not import campaign code or data from other repositories.
 | `rest.py` | Loopback HTTP REST adapter with Bearer token scopes, `Idempotency-Key`, OpenAPI generation and response paging |
 | `google_docs.py` / `google_sheets.py` / `google_auth.py` | Trusted Google mailbox transports, OAuth/service-account authentication, revision-aware writes |
 | `archive.py` / `readback.py` | Explicit Docs/Sheets archiving and verified Docs readback for large Sheets responses |
+| `spill.py` / `repo_map.py` | Drive JSON spill pointers for large Sheets responses and the startup `repo-map.md` session overview |
 | `git_plugin.py` | Read-only committed-HEAD Git tools with path allowlists and secret-file exclusion |
 | `st_headless.py` | Read-only SillyTavern cards/lorebooks/personas and opt-in append-only chat storage |
 | `mcp.py` / `mcp_http.py` / `mcp_config.py` / `mcp_server.py` | MCP clients (stdio and Streamable HTTP), server implementation and configuration |

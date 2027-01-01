@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 
@@ -52,6 +53,11 @@ def main(argv=None, *, report=None, reconnect=False):
                         help="Serve an existing Git worktree instead of the configured checkout")
     parser.add_argument("--database", type=Path,
                         default=paths.database())
+    parser.add_argument("--repo-map", type=Path, metavar="PATH",
+                        help="Write repo-map.md to PATH (or to a directory) at startup; "
+                             "default: next to --database")
+    parser.add_argument("--no-repo-map", action="store_true",
+                        help="Do not write the startup repo-map.md overview")
     transport = parser.add_mutually_exclusive_group()
     transport.add_argument("--document", type=document_id)
     transport.add_argument("--sheets", type=spreadsheet_id, help="Existing Sheets mailbox ID or URL")
@@ -87,14 +93,26 @@ def main(argv=None, *, report=None, reconnect=False):
                         help="Warn when a Sheets mailbox tab reaches N rows; default 3000, 0 disables")
     parser.add_argument("--sheets-max-response", type=int, metavar="BYTES",
                         help="Page Sheets responses above this size; default %d, %d-%d"
-                        % (PAGING_THRESHOLD, MAX_RESPONSE, RESPONSE_CEILING))
-    parser.add_argument("--max-response", type=int, metavar="BYTES",
+                        % (PAGING_THRESHOLD, MIN_RESPONSE, RESPONSE_CEILING))
+    parser.add_argument("--max-response", type=int, metavar="BYTES", default=None,
                         help="Maximum response size in bytes for all transports; "
-                             "default %d, %d-%d" % (MAX_RESPONSE, MIN_RESPONSE, RESPONSE_CEILING),
-                        default=MAX_RESPONSE)
+                             "default %d for Sheets and %d for other transports, %d-%d"
+                             % (PAGING_THRESHOLD, MAX_RESPONSE, MIN_RESPONSE, RESPONSE_CEILING))
+    parser.add_argument("--sheets-spill", type=int, metavar="BYTES", default=None,
+                        help="Spill Sheets responses above BYTES to one private Drive JSON file "
+                             "and put only a pointer in Responses; default 15000 with OAuth "
+                             "(disabled for a service-account key), 0 disables")
+    parser.add_argument("--no-sheets-spill", action="store_true",
+                        help="Disable Drive spill files (keep full response rows in Sheets)")
+    parser.add_argument("--sheets-spill-folder", metavar="DRIVE_FOLDER_ID",
+                        help="Optional Drive folder ID for spilled responses (share it with a "
+                             "service account when one is used)")
     parser.add_argument("--readback", action="store_true",
                         help="Mirror large Sheets responses to verified private Docs documents")
-    parser.add_argument("--compact-sheets", action="store_true", help="Use larger Unicode response cells (experimental)")
+    parser.add_argument("--compact-sheets", action="store_true",
+                        help="Use compact Unicode response cells (now the default; kept for compatibility)")
+    parser.add_argument("--ascii-sheets", action="store_true",
+                        help="Use the legacy ASCII-escaped 12,000-character response cells")
     parser.add_argument("--idle-fast-sheets", action="store_true", help="Skip historical reply bodies during idle polling (experimental)")
     parser.add_argument("--mcp-command", help="Configured local MCP server executable")
     parser.add_argument("--mcp-arg", action="append", default=[],
@@ -168,8 +186,16 @@ def main(argv=None, *, report=None, reconnect=False):
         parser.error("Google transport requires exactly one of --key or --oauth-client")
     if not google_transport and (args.key or args.oauth_client or args.token_file):
         parser.error("Google authentication options require a Google transport")
-    if (args.compact_sheets or args.idle_fast_sheets or args.readback or args.archive_sheets) and not (args.sheets or args.create_sheets):
+    if (args.compact_sheets or args.ascii_sheets or args.idle_fast_sheets or args.readback
+            or args.archive_sheets or args.no_sheets_spill or args.sheets_spill_folder
+            or args.sheets_spill is not None) and not (args.sheets or args.create_sheets):
         parser.error("Sheets tuning options require a Sheets transport")
+    if args.compact_sheets and args.ascii_sheets:
+        parser.error("--compact-sheets and --ascii-sheets are mutually exclusive")
+    if args.sheets_spill is not None and not 0 <= args.sheets_spill <= 1_000_000:
+        parser.error("--sheets-spill must be between 0 and 1000000")
+    if args.sheets_spill_folder is not None and not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", args.sheets_spill_folder):
+        parser.error("invalid --sheets-spill-folder")
     if args.sheets_warn_rows is not None:
         if not (args.sheets or args.create_sheets):
             parser.error("Sheets tuning options require a Sheets transport")
@@ -178,9 +204,13 @@ def main(argv=None, *, report=None, reconnect=False):
     if args.sheets_max_response is not None:
         if not (args.sheets or args.create_sheets):
             parser.error("Sheets tuning options require a Sheets transport")
-        if not MAX_RESPONSE <= args.sheets_max_response <= RESPONSE_CEILING:
+        if not MIN_RESPONSE <= args.sheets_max_response <= RESPONSE_CEILING:
             parser.error("--sheets-max-response must be between %d and %d"
-                         % (MAX_RESPONSE, RESPONSE_CEILING))
+                         % (MIN_RESPONSE, RESPONSE_CEILING))
+    if args.max_response is not None and not (
+            MIN_RESPONSE <= args.max_response <= RESPONSE_CEILING):
+        parser.error("--max-response must be between %d and %d"
+                     % (MIN_RESPONSE, RESPONSE_CEILING))
     if args.archive_docs and not args.document:
         parser.error("--archive-docs requires a Docs transport")
     if args.create_sheets and not args.oauth_client:
@@ -382,6 +412,20 @@ def main(argv=None, *, report=None, reconnect=False):
             _prepare_private_storage(database)
         except OSError:
             parser.error("local journal directory must be private; choose a new private folder or restrict its permissions")
+        if not args.no_repo_map and not local_discovery:
+            try:
+                from . import repo_map
+                github_module = manager.module("github")
+                github_service = getattr(github_module, "service", None)
+                target = (args.repo_map.expanduser().resolve() if args.repo_map
+                          else database.parent / "repo-map.md")
+                if args.repo_map and target.is_dir():
+                    target = target / "repo-map.md"
+                repo_map.write_map(target, repo_root, module_configs,
+                                   github=github_service)
+            except Exception as exc:
+                # The overview is a convenience; never block the gateway on it.
+                print("repo-map: " + type(exc).__name__, file=sys.stderr, flush=True)
         scope_fields = [str(repo_root) if repo_root else None, sorted(args.allow), sorted(args.plugin), [str(args.st_library.resolve()), bool(args.st_chats)] if args.st_library else None,
                         [args.mcp_command, args.mcp_arg, args.mcp_name] if args.mcp_command else None]
         if extras:
@@ -448,24 +492,32 @@ def main(argv=None, *, report=None, reconnect=False):
                 channel = ("sheets:" + args.sheets if args.sheets else "docs:" + args.document) + ":" + fingerprint
                 if stop and stop():
                     return
-                # All transports now share the operator-tunable response limit.
-                max_response = args.max_response
-                if args.sheets and args.sheets_max_response is not None:
-                    # Sheets operators may pick their own paging threshold,
-                    # but it must still fall inside the allowed range.
-                    if not (MIN_RESPONSE <= args.sheets_max_response <= RESPONSE_CEILING):
-                        parser.error("--sheets-max-response must be between %d and %d"
-                                     % (MIN_RESPONSE, RESPONSE_CEILING))
+                # Sheets get a large paging threshold by default; other
+                # transports stay at MAX_RESPONSE unless the operator tuned
+                # --max-response or --sheets-max-response explicitly.
+                if args.sheets_max_response is not None:
                     max_response = args.sheets_max_response
+                elif args.max_response is not None:
+                    max_response = args.max_response
+                elif args.sheets:
+                    max_response = PAGING_THRESHOLD
+                else:
+                    max_response = MAX_RESPONSE
                 gateway = Gateway(registry, database, channel, max_response=max_response)
                 log("Worker started; mailbox lock acquired.")
                 schedule = PollSchedule(adaptive=args.adaptive_poll)
                 if args.sheets:
+                    spill = (0 if args.no_sheets_spill else
+                             (args.sheets_spill if args.sheets_spill is not None
+                              else (0 if args.key else 15000)))
                     transport = SheetsTransport(
-                        session, args.sheets, compact=args.compact_sheets,
+                        session, args.sheets,
+                        compact=(args.compact_sheets or not args.ascii_sheets),
                         idle_fast=args.idle_fast_sheets,
                         warn_rows=(WARN_ROWS if args.sheets_warn_rows is None
                                    else args.sheets_warn_rows),
+                        spill=spill,
+                        spill_folder=args.sheets_spill_folder,
                         report=log)
                     worker = None
                     if args.readback:

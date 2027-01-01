@@ -197,7 +197,7 @@ class Panel:
         ttk.Label(mcp_tab, text="Local executables run with OS permissions; remote servers receive tool arguments. "
                   "HTTP requires loopback or HTTPS. Authentication, environment and custom working directories are not imported. Review tool permissions.",
                   wraplength=680).pack(anchor="w", pady=4)
-        for key, text in [("compact", "Compact Unicode responses (experimental)"),
+        for key, text in [("compact", "Compact Unicode responses (recommended)"),
                           ("idle_fast", "Metadata-only idle polling (experimental)")]:
             widget = ttk.Checkbutton(advanced, text=text, variable=self.vars[key])
             widget.pack(anchor="w", pady=3)
