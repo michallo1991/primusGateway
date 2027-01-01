@@ -114,10 +114,10 @@ Useful options:
   limit. Larger values need fewer `response.page` rounds; lower it if the model
   loses or truncates parts.
 - `--sheets-spill N` — spill a successful response above `N` bytes (default
-  15,000 with OAuth; disabled by default for a service-account key unless set)
+  1,500 with OAuth; disabled by default for a service-account key unless set)
   to one private JSON file in Google Drive and put only a small
   `{"result":{"spilled":{"url":...,"file_id":...,"bytes":...,"sha256":...}}}`
-  pointer in Responses. The file contains the full `{"result": ...}` envelope;
+  pointer in Responses. The file contains the full unpaged `{"result": ...}` envelope (up to 4 MB, bypassing `response.page`);
   link metadata is cached in SQLite, so retries never upload twice. If Drive
   upload fails, the normal full response rows are written instead.
   `--no-sheets-spill` disables spilling; `--sheets-spill-folder ID` places files

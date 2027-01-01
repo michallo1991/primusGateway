@@ -444,5 +444,45 @@ class GitTest(unittest.TestCase):
                 gw.close()
 
 
+    def test_git_plugin_larger_pages_and_explicit_limits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def git(*args):
+                subprocess.run(["git", "-C", tmp, *args], check=True, capture_output=True)
+            git("init")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "user.name", "Test")
+            for i in range(20):
+                (root / f"f{i:02d}.md").write_text("needle\n" * 15 + "x" * 3000, encoding="utf-8")
+            git("add", ".")
+            git("commit", "-m", "fixture")
+            plugin = GitPlugin(root, ["*.md"])
+            registry = Registry()
+            plugin.register(registry)
+            gw = Gateway(registry, ":memory:", "git-limits")
+            try:
+                def call(rid, tool, arguments):
+                    return gw.handle(rid, encode({"op": "tools.call", "args": {"tool": tool, "arguments": arguments}}))
+                sha = call("h", "git.head", {})["result"]["sha"]
+                full_tree = call("t1", "git.tree", {"sha": sha})["result"]
+                self.assertEqual(len(full_tree["paths"]), 20)
+                self.assertIsNone(full_tree["next"])
+                small_tree = call("t2", "git.tree", {"sha": sha, "limit": 5})["result"]
+                self.assertEqual(len(small_tree["paths"]), 5)
+                self.assertEqual(small_tree["next"], 5)
+                read_default = call("r1", "git.read", {"sha": sha, "path": "f00.md"})["result"]
+                self.assertGreater(len(read_default["text"]), 2000)
+                self.assertIsNone(read_default["next"])
+                read_small = call("r2", "git.read", {"sha": sha, "path": "f00.md", "limit": 100})["result"]
+                self.assertEqual(len(read_small["text"]), 100)
+                self.assertEqual(read_small["next"], 100)
+                search_default = call("s1", "git.search", {"sha": sha, "query": "needle"})["result"]
+                self.assertEqual(len(search_default["matches"]), 25)
+                self.assertEqual(search_default["next"], 25)
+                self.assertEqual(call("bad", "git.tree", {"sha": sha, "limit": 501}), {"error": "invalid_arguments"})
+            finally:
+                gw.close()
+
+
 if __name__ == "__main__":
     unittest.main()

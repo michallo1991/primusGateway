@@ -46,7 +46,7 @@ semantic versioning intent while remaining an alpha.
 ### Changed
 - Sheets responses use compact Unicode cells by default (24,000 characters,
   no `\uXXXX` escaping; `--ascii-sheets` restores legacy cells). Large
-  successful results above `--sheets-spill` (default 15,000 bytes) are written
+  successful results above `--sheets-spill` (default 1,500 bytes, up to 4 MB unpaged) are written
   once to a private Drive JSON file and Responses carries only a small link
   pointer; upload failure falls back to normal rows.
 - Paged `result.paged.data` and REST/MCP/Docs output keep Unicode characters as

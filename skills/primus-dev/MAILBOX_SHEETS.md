@@ -64,7 +64,7 @@ it, ask for less instead.
 
 ## Drive spill files
 
-Large successful results (over 15,000 bytes unless the operator changed it) may
+Successful results over 1,500 bytes (unless the operator changed it; up to 4 MB unpaged) may
 arrive as a small pointer instead of long sheet cells:
 
 `{"result":{"spilled":{"request_id":"...","file_id":"...","url":"https://drive.google.com/...","bytes":N,"sha256":"...","hint":"..."}}}`

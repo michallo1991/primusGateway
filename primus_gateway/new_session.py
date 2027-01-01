@@ -28,12 +28,13 @@ import sys
 import time
 
 from . import paths
+from .spill import DEFAULT_THRESHOLD
 from .storage import ensure_private_directory, ensure_private_file
 
 SHEETS_SCOPE = "https://www.googleapis.com/auth/drive.file"
 SHEET_URL = "https://docs.google.com/spreadsheets/d/%s/edit"
 MAX_RESPONSE_DEFAULT = 100_000
-SPILL_DEFAULT = 15_000
+SPILL_DEFAULT = DEFAULT_THRESHOLD
 
 
 class SessionError(Exception):
@@ -387,7 +388,7 @@ def main(argv=None, *, report=None):
     parser.add_argument("--no-agent", action="store_true",
                         help="Do not generate an agent-harness workspace configuration")
     parser.add_argument("--spill-bytes", type=int, default=SPILL_DEFAULT,
-                        help="Drive spill threshold in bytes (default 15000, 0 disables)")
+                        help="Drive spill threshold in bytes (default %d, 0 disables)" % SPILL_DEFAULT)
     parser.add_argument("--spill-folder", help="Optional Drive folder ID for spilled responses")
     parser.add_argument("--no-archive", action="store_true",
                         help="Disable automatic Sheets archiving")
