@@ -181,6 +181,22 @@ Sheets in a client that can read and append the private mailbox. Full setup,
 polling modes, quarantine, archiving and readback are in
 **[docs/TRANSPORTS.md](docs/TRANSPORTS.md)**.
 
+### One-command new Sheets session
+
+```powershell
+python -m primus_gateway.new_session `
+  --repo C:\Projects\Example `
+  --oauth-client C:\Private\oauth-client.json `
+  --allow "src/*" --allow "tests/*"
+```
+
+This fetches `origin`, creates a fresh worktree from `origin/main`, creates a
+new private Google Sheets mailbox, writes the session folder with
+`repo-map.md`, generates an `agent-harness.json` workspace and starts the
+gateway with the tuned settings (compact Unicode cells, Drive spill, adaptive
+polling, archiving, large pages). `--resume DIR` restarts an existing session;
+see **[docs/SESSION.md](docs/SESSION.md)** for all options.
+
 ### 4. MCP servers and plugins
 
 ```powershell
@@ -247,7 +263,11 @@ python -m primus_gateway `
 
 `--worktree BRANCH_OR_FOLDER` points one gateway (Git tools and agent harness)
 at an existing Git worktree, so several gateways can share one configuration and
-work on different branches.
+work on different branches. At startup the gateway also writes a compact
+`repo-map.md` (file tree with sizes, branch status versus `origin/main`, open
+pull requests) next to `--database` or to `--repo-map PATH`, so a chat with
+access to the session folder gets an instant overview; `--no-repo-map`
+disables it.
 
 Use [GEM.md](GEM.md) or [GEM_SHEETS.md](GEM_SHEETS.md) for the mailbox format
 and [GEM_AGENT.md](GEM_AGENT.md) for agent workflow instructions. See

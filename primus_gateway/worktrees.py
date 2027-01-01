@@ -15,18 +15,79 @@ import subprocess
 _ALIASED = re.compile(r"([a-z][a-z0-9_-]{0,31})=(.+)")
 
 
-def _git(cwd, *args):
+def _git(cwd, *args, timeout=20):
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
     env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0",
                GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
     try:
         return subprocess.check_output(
             ["git", "-C", str(cwd), "-c", "core.quotepath=false", *args], env=env,
-            stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=20,
+            stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=timeout,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         ).decode("utf-8", "replace")
     except (OSError, subprocess.SubprocessError):
         raise ValueError("Git could not read the repository") from None
+
+
+def _git_or_none(cwd, *args):
+    try:
+        return _git(cwd, *args, timeout=5).strip()
+    except ValueError:
+        return None
+
+
+def _git_status(cwd):
+    """Porcelain status with the user's line-ending config (no hooks/fsmonitor)."""
+    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+    env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
+    try:
+        return subprocess.check_output(
+            ["git", "-C", str(cwd), "-c", "core.quotepath=false",
+             "-c", "core.fsmonitor=false", "status", "--porcelain",
+             "--untracked-files=no"],
+            env=env, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+            timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).decode("utf-8", "replace").strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def git_state(root):
+    """Local Git freshness of a checkout relative to ``origin/main``.
+
+    Read-only and offline: it never fetches. Returns ``None`` when ``root`` is
+    not a Git checkout or Git cannot read it. ``ahead``/``behind`` compare the
+    current HEAD with the locally known ``origin/main`` (after the operator's
+    last ``git fetch``); ``stale`` means the checkout is behind that ref.
+    """
+    root = Path(root)
+    try:
+        if not (root / ".git").exists():
+            return None
+    except OSError:
+        return None
+    head = _git_or_none(root, "rev-parse", "HEAD")
+    if head is None:
+        return None
+    branch = _git_or_none(root, "rev-parse", "--abbrev-ref", "HEAD")
+    origin = _git_or_none(root, "rev-parse", "--verify", "--quiet", "origin/main^{commit}")
+    ahead = behind = None
+    if origin:
+        counts = _git_or_none(root, "rev-list", "--left-right", "--count", "origin/main...HEAD")
+        try:
+            behind, ahead = (int(part) for part in counts.split())
+        except (AttributeError, TypeError, ValueError):
+            behind = ahead = None
+    status = _git_status(root)
+    return {
+        "branch": None if branch == "HEAD" else branch,
+        "head": head,
+        "origin_main": origin,
+        "ahead": ahead,
+        "behind": behind,
+        "stale": (behind or 0) > 0 if behind is not None else None,
+        "dirty": bool(status) if status is not None else None,
+    }
 
 
 def list_worktrees(path):

@@ -9,10 +9,12 @@ gates/inventory rather than a sandbox.
 """
 from __future__ import annotations
 
+import time
+
 from .jobs import (DEFAULT_MAX_JOBS, EXEC_OUTPUT_LIMIT, JOB_ID, JOB_OUTPUT_DEFAULT,
                    JOB_OUTPUT_MAX, MAX_JOBS, MAX_WAIT_SECONDS, JobManager)
-from .tasks import (CHECK_NAME, MAX_CHANGES, MAX_CHECK_TIMEOUT, MAX_CHECKS, MAX_EDITS,
-                    TASK_NAME, CheckRuns, TaskManager)
+from .tasks import (CHECK_NAME, CHECK_OUTPUT_BUDGET, MAX_CHANGES, MAX_CHECK_TIMEOUT,
+                    MAX_CHECKS, MAX_EDITS, TASK_NAME, CheckRuns, TaskManager)
 from .workspace import (MAX_OUTPUT_BYTES, MAX_PATH_CHARS, MAX_TIMEOUT, MAX_WRITE_BYTES,
                         WORKSPACE_NAME, Workspace)
 from ..core import ToolError
@@ -49,6 +51,33 @@ _WORKSPACE_REF = {
         "shell": {
             "type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 256},
             "minItems": 1, "maxItems": 8,
+        },
+        "checks": {
+            "type": "object",
+            "maxProperties": MAX_CHECKS,
+            "patternProperties": {
+                "^" + CHECK_NAME + r"\Z": {
+                    "type": "object",
+                    "properties": {
+                        "argv": {
+                            "type": "array",
+                            "items": {"type": "string", "minLength": 1,
+                                      "maxLength": 4096},
+                            "minItems": 1, "maxItems": 128,
+                        },
+                        "timeout": {"type": "integer", "minimum": 1,
+                                    "maximum": MAX_CHECK_TIMEOUT},
+                        "env": {
+                            "type": "object", "maxProperties": 32,
+                            "additionalProperties": {"type": "string",
+                                                     "maxLength": 4096},
+                        },
+                    },
+                    "required": ["argv"],
+                    "additionalProperties": False,
+                },
+            },
+            "additionalProperties": False,
         },
         "timeout": {"type": "integer", "minimum": 1, "maximum": MAX_TIMEOUT},
         "max_output": {"type": "integer", "minimum": 1024, "maximum": MAX_OUTPUT_BYTES},
@@ -120,7 +149,7 @@ def harness_permissions(config):
     if any(isinstance(item, dict) and item.get("write") for item in values):
         permissions.append(WRITE_PERMISSION)
     if any(isinstance(item, dict) and (
-            item.get("commands") or item.get("shell")
+            item.get("commands") or item.get("shell") or item.get("checks")
             or (isinstance(item.get("tasks"), dict) and item["tasks"].get("checks")))
            for item in values):
         permissions.append(EXEC_PERMISSION)
@@ -213,6 +242,8 @@ class AgentHarness:
             recursive=arguments.get("recursive", False),
             offset=arguments.get("offset", 0),
             limit=arguments.get("limit", 200),
+            glob=arguments.get("glob"),
+            names_only=arguments.get("names_only", False),
         )
 
     def _read(self, arguments):
@@ -221,6 +252,8 @@ class AgentHarness:
             arguments["path"],
             offset=arguments.get("offset", 0),
             limit=arguments.get("limit", 8000),
+            start_line=arguments.get("start_line"),
+            end_line=arguments.get("end_line"),
         )
 
     def _search(self, arguments):
@@ -302,6 +335,52 @@ class AgentHarness:
             "timeout": result["timeout"],
         }
 
+    def _check(self, arguments):
+        workspace = self._workspace(arguments["workspace"])
+        names = arguments.get("checks")
+        if names is None:
+            names = list(workspace.checks)
+        elif (not isinstance(names, list) or not names
+              or any(not isinstance(name, str) for name in names)
+              or len(set(names)) != len(names)):
+            raise ToolError("invalid_arguments")
+        if not names:
+            raise ToolError("check_not_found")
+        for name in names:
+            if name not in workspace.checks:
+                raise ToolError("check_not_found")
+        wait = arguments.get("wait", 10)
+        if type(wait) is not int or not 0 <= wait <= MAX_WAIT_SECONDS:
+            raise ToolError("invalid_arguments")
+        deadline = time.monotonic() + wait
+        results = []
+        for name in names:
+            spec = workspace.checks[name]
+            job_id = self.jobs.start(
+                workspace.alias, spec["argv"], workspace.root,
+                timeout=spec["timeout"], max_output=workspace.max_output,
+                env=spec["env"], tail=True)
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                self.jobs.wait(job_id, min(MAX_WAIT_SECONDS, int(remaining)))
+            status = self.jobs.status(job_id, tail=CHECK_OUTPUT_BUDGET)
+            results.append({
+                "name": name,
+                "status": status["status"],
+                "exit_code": status["exit_code"],
+                "job_id": job_id,
+                "output": status["output"],
+                "output_truncated": status["output_truncated"],
+            })
+        states = {item["status"] for item in results}
+        if "running" in states:
+            state = "running"
+        elif all(item["status"] == "exited" and item["exit_code"] == 0 for item in results):
+            state = "passed"
+        else:
+            state = "failed"
+        return {"workspace": workspace.alias, "state": state, "results": results}
+
     def _jobs(self, arguments):
         workspace = arguments.get("workspace")
         if workspace is not None and workspace not in self.workspaces:
@@ -356,8 +435,10 @@ class AgentHarness:
                 self._list,
                 ("List readable files and directories inside a configured workspace. "
                  "Paths are workspace-relative with '/' separators. Skips symlinks, "
-                 "blocked secret paths and entries outside read patterns. Supports "
-                 "non-recursive or recursive pagination."),
+                 "blocked secret paths, build/tool caches (__pycache__, node_modules, "
+                 "dist, .venv, ...) and entries outside read patterns. Supports "
+                 "non-recursive or recursive pagination, optional glob filtering and "
+                 "names_only=true to return just path strings."),
                 schema({
                     "workspace": workspace_arg,
                     **in_task,
@@ -365,6 +446,8 @@ class AgentHarness:
                     "recursive": {"type": "boolean"},
                     "offset": {"type": "integer", "minimum": 0, "maximum": 100000},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+                    "glob": {"type": "string", "minLength": 1, "maxLength": 256},
+                    "names_only": {"type": "boolean"},
                 }, ("workspace",)),
                 True,
             ),
@@ -373,8 +456,9 @@ class AgentHarness:
                 self._read,
                 ("Read a UTF-8 text file in pages from a configured workspace. "
                  "Returns the full-file sha256 for optimistic concurrency (pass it as "
-                 "expected_sha256 to agent.write/agent.edit). Use next as the next "
-                 "character offset; files over 2,000,000 bytes, binary files and "
+                 "expected_sha256 to agent.write/agent.edit). Use offset/limit as "
+                 "character pagination, or start_line/end_line (1-based, inclusive) "
+                 "to read exact lines; files over 2,000,000 bytes, binary files and "
                  "blocked secret paths are rejected."),
                 schema({
                     "workspace": workspace_arg,
@@ -382,6 +466,8 @@ class AgentHarness:
                     "path": required_path,
                     "offset": {"type": "integer", "minimum": 0, "maximum": 2000000},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 16000},
+                    "start_line": {"type": "integer", "minimum": 1, "maximum": 2000000},
+                    "end_line": {"type": "integer", "minimum": 1, "maximum": 2000000},
                 }, ("workspace", "path")),
                 True,
             ),
@@ -440,12 +526,11 @@ class AgentHarness:
                 "agent.exec",
                 self._exec,
                 ("Start a bounded command job in a configured workspace. Provide either "
-                 "argv (no shell; argv[0] must be an operator-allowed command) or command "
-                 "(requires operator-configured shell support for that workspace). Runs "
-                 "asynchronously in the gateway process, waits up to wait seconds (0-20), "
-                 "returns job_id/status/output and a next offset. Use agent.job_status to "
-                 "continue reading output or poll a running job, and agent.job_cancel to "
-                 "stop it. timeout must not exceed the workspace limit."),
+                 "argv (no shell; argv[0] must be operator-allowed) or command (needs a "
+                 "configured shell). Runs asynchronously in the gateway, waits up to wait "
+                 "seconds (0-20), returns job_id/status/output (first page up to 32000 "
+                 "chars) and next offset. Use agent.job_status (limit up to 64000) or "
+                 "agent.job_cancel. timeout must not exceed the workspace limit."),
                 {
                     **schema({
                         "workspace": workspace_arg,
@@ -467,10 +552,29 @@ class AgentHarness:
                 False,
             ),
             (
+                "agent.check",
+                self._check,
+                ("Run operator-configured named check presets of a workspace in order "
+                 "(agent.info lists names). The model never supplies a command. Args: "
+                 "workspace, optional checks (names; default all), wait (0-20 s). Returns "
+                 "state, per-check status/exit_code/job_id and output tail; poll a "
+                 "running check with agent.job_status."),
+                schema({
+                    "workspace": workspace_arg,
+                    "checks": {
+                        "type": "array", "minItems": 1, "maxItems": MAX_CHECKS,
+                        "uniqueItems": True,
+                        "items": {"type": "string", "pattern": "^" + CHECK_NAME + r"\Z"},
+                    },
+                    "wait": {"type": "integer", "minimum": 0, "maximum": MAX_WAIT_SECONDS},
+                }, ("workspace",)),
+                False,
+            ),
+            (
                 "agent.job_status",
                 self._job_status,
                 ("Return one job's status, exit_code and bounded output page. offset is "
-                 "a character offset; limit is 1-16000. For a running job next is always "
+                 "a character offset; limit is 1-64000 (default 16000). For a running job next is always "
                  "an integer to poll from (it advances past returned text and stays at "
                  "the current end when no new output exists); for a finished job next is "
                  "null when all stored output has been returned."),
@@ -574,6 +678,7 @@ class AgentHarness:
     def register(self, registry):
         writable = any(workspace.writable for workspace in self.workspaces.values())
         executable = any(workspace.executable for workspace in self.workspaces.values())
+        workspace_checks = any(workspace.checks for workspace in self.workspaces.values())
         write_tools = frozenset(("agent.write", "agent.edit"))
         job_tools = frozenset(("agent.job_status", "agent.jobs", "agent.job_cancel"))
         task_tools = frozenset(("agent.apply", "agent.task_status", "agent.tasks"))
@@ -583,7 +688,9 @@ class AgentHarness:
                 continue
             if name == "agent.exec" and not executable:
                 continue
-            if name in job_tools and not (executable or checks):
+            if name == "agent.check" and not workspace_checks:
+                continue
+            if name in job_tools and not (executable or checks or workspace_checks):
                 continue
             if name in task_tools and not self.tasks:
                 continue

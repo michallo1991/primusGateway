@@ -50,7 +50,7 @@ Every mailbox round is slow. Put as much as possible into each one.
 
 ## Paged results
 
-A very large result (over 100,000 characters unless the operator changed it)
+A very large result (over 100,000 bytes unless the operator changed it)
 arrives as `{"result":{"paged":{"request_id":...,"part":1,"parts":N,
 "sha256":...,"data":"..."}}}`. This is separate from the Part/Parts columns:
 first reassemble the sheet rows as above, then request pages 2..N with
@@ -58,6 +58,20 @@ operation `response.page`, for example
 `{"request_id":"test-a5","part":2}` (several rows at once are fine).
 Concatenate the `data` strings in page order; the joined text is the JSON of the
 original response. If you only need part of it, ask for less instead.
+
+## Drive spill files
+
+Large successful results (over 15,000 bytes unless the operator changed it) may
+arrive as a small pointer instead of long sheet cells:
+
+`{"result":{"spilled":{"request_id":"...","file_id":"...","url":"https://drive.google.com/...","bytes":N,"sha256":"...","hint":"..."}}}`
+
+Read the linked Drive file once; it contains the complete JSON RPC response
+(`{"result": ...}`) as plain UTF-8 text. Do not call `response.page` for a
+spilled result. If the file cannot be opened, report that instead of guessing
+its content. Responses cells are written as larger compact Unicode cells by
+default (non-ASCII text is not `\uXXXX`-escaped), so the Part/Parts protocol is
+unchanged.
 
 Old answered pairs may be rotated out of both tabs by the operator
 (`--archive-sheets`). If a response you still need has disappeared, append the

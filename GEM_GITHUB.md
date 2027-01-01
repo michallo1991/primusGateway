@@ -51,9 +51,21 @@ editing and command jobs.
    `state_reason: "completed"`). Do not close an issue if tests/CI are still
    failing or were not verified. Reopen with `state: "open"` only when asked.
 
+## Compact lists
+
+Every list tool accepts `compact: true` (small fixed subsets: issue =
+`number,state,labels,title,updated_at`; PR =
+`number,state,draft,title,head_ref,base_ref,updated_at`; Actions run =
+`id,name,status,conclusion,head_branch,head_sha,updated_at`) and `fields: [...]`
+for an even smaller exact subset of summary keys. Use `compact: true` for
+triage; request the full summary only when URLs, authors, counts or SHAs are
+needed.
+
 ## Useful requests
 
 - `{"op":"tools.call","args":{"tool":"github.info","arguments":{}}}`
+- `{"op":"tools.call","args":{"tool":"github.issue_list","arguments":{"repo":"world","state":"open","limit":50,"compact":true}}}`
+- `{"op":"tools.call","args":{"tool":"github.actions_runs","arguments":{"repo":"world","branch":"main","status":"completed","limit":10,"compact":true}}}`
 - `{"op":"tools.call","args":{"tool":"github.actions_runs","arguments":{"repo":"world","branch":"main","status":"completed","limit":10}}}`
 - `{"op":"tools.call","args":{"tool":"github.actions_jobs","arguments":{"repo":"world","run_id":12345}}}`
 - `{"op":"tools.call","args":{"tool":"github.actions_job_log","arguments":{"repo":"world","job_id":67890,"offset":0,"limit":4000}}}`

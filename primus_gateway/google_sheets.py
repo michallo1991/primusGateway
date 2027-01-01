@@ -198,10 +198,17 @@ def _chars(rows):
 
 class SheetsTransport:
     def __init__(self, session, spreadsheet, *, compact=False, report=None, idle_fast=False,
-                 incremental=None, warn_rows=WARN_ROWS):
+                 incremental=None, warn_rows=WARN_ROWS, spill=0, spill_folder=None):
         if type(warn_rows) is not int or not 0 <= warn_rows <= MAX_ROWS:
             raise ValueError("invalid warning threshold")
+        if type(spill) is not int or not 0 <= spill <= MAX_RESPONSE:
+            raise ValueError("invalid spill threshold")
+        if spill_folder is not None and (
+                not isinstance(spill_folder, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", spill_folder)):
+            raise ValueError("invalid spill folder")
         self.warn_rows = warn_rows
+        self.spill = spill
+        self.spill_folder = spill_folder
         self._request_count = self._request_chars = self._response_chars = 0
         self._warned = None
         self.session = session
@@ -476,7 +483,20 @@ class SheetsTransport:
             if outbox and time.monotonic() - outbox_started >= APPEND_FLUSH_SECONDS:
                 flush()
             rpc_started = time.monotonic()
-            rows = response_rows(rid, raw, gateway.handle(rid, raw), compact=self.compact)
+            answer = gateway.handle(rid, raw)
+            if self.spill:
+                try:
+                    from .spill import spill_answer
+                    answer = spill_answer(
+                        gateway.db, gateway.channel, self.session, rid, raw, answer,
+                        threshold=self.spill, folder=self.spill_folder, report=self.report)
+                except Exception as exc:
+                    # Drive may be unavailable or lack permission; the normal
+                    # Responses rows are still complete and authoritative.
+                    if self.report:
+                        self.report("Sheets | %s | spill failed: %s"
+                                    % (rid, type(exc).__name__))
+            rows = response_rows(rid, raw, answer, compact=self.compact)
             rpc_ms = round((time.monotonic() - rpc_started) * 1000)
             row_chars = _chars(rows)
             if outbox and outbox_chars + row_chars > MAX_APPEND_CHARS:

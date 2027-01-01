@@ -45,6 +45,7 @@ primus-gateway-token = "primus_gateway.tokens:main"
 primus-gateway-mcp-secrets = "primus_gateway.mcp_secrets:main"
 primus-gateway-github-auth = "primus_gateway.github.credentials:main"
 primus-gateway-setup = "primus_gateway.setup_wizard:main"
+primus-gateway-new-session = "primus_gateway.new_session:main"
 
 [project.gui-scripts]
 primus-gateway-ui = "primus_gateway.desktop:main"

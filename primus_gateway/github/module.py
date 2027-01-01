@@ -272,6 +272,37 @@ def _job_summary(item):
     }
 
 
+ISSUE_COMPACT_KEYS = ("number", "state", "labels", "title", "updated_at")
+PR_COMPACT_KEYS = ("number", "state", "draft", "title", "head_ref", "base_ref", "updated_at")
+RUN_COMPACT_KEYS = ("id", "name", "status", "conclusion", "head_branch", "head_sha", "updated_at")
+
+
+def _summaries(items, summarize, arguments, compact_keys):
+    """Apply optional compact presets / explicit field lists to list results."""
+    compact = arguments.get("compact", False)
+    fields = arguments.get("fields")
+    if type(compact) is not bool:
+        raise ToolError("invalid_arguments")
+    if fields is not None and (not isinstance(fields, list) or not fields
+                               or len(fields) > 32
+                               or any(not isinstance(field, str) or not 1 <= len(field) <= 64
+                                      for field in fields)
+                               or len(set(fields)) != len(fields)):
+        raise ToolError("invalid_arguments")
+    result = []
+    for item in items:
+        summary = summarize(item)
+        if compact:
+            summary = {key: summary[key] for key in compact_keys if key in summary}
+        if fields is not None:
+            unknown = [key for key in fields if key not in summary]
+            if unknown:
+                raise ToolError("invalid_arguments")
+            summary = {key: summary[key] for key in fields}
+        result.append(summary)
+    return result
+
+
 class GitHubService:
     """Workspace-independent service behind ``github.*`` operations."""
 
@@ -380,7 +411,7 @@ class GitHubService:
             query={"state": state, "per_page": limit, "page": page})
         items = self._expect_list(data)
         return {"repo": repo.alias, "state": state,
-                "issues": [_issue_summary(item) for item in items],
+                "issues": _summaries(items, _issue_summary, arguments, ISSUE_COMPACT_KEYS),
                 "next": _next_page(headers)}
 
     def issue_get(self, arguments):
@@ -443,7 +474,7 @@ class GitHubService:
                    "page": arguments.get("page", 1)})
         items = self._expect_list(data)
         return {"repo": repo.alias, "state": state,
-                "pulls": [_pr_summary(item) for item in items],
+                "pulls": _summaries(items, _pr_summary, arguments, PR_COMPACT_KEYS),
                 "next": _next_page(headers)}
 
     def pr_get(self, arguments):
@@ -513,7 +544,7 @@ class GitHubService:
         payload = self._expect_dict(data)
         runs = self._expect_list(payload.get("workflow_runs"))
         return {"repo": repo.alias, "total_count": payload.get("total_count", len(runs)),
-                "runs": [_run_summary(item) for item in runs],
+                "runs": _summaries(runs, _run_summary, arguments, RUN_COMPACT_KEYS),
                 "next": _next_page(headers)}
 
     def actions_run_get(self, arguments):
@@ -584,6 +615,12 @@ class GitHubService:
                   "maxItems": 50, "uniqueItems": True}
         state_all = {"type": "string", "enum": ["open", "closed", "all"]}
         state_two = {"type": "string", "enum": ["open", "closed"]}
+        view = {
+            "compact": {"type": "boolean"},
+            "fields": {"type": "array", "items": {"type": "string", "minLength": 1,
+                                                   "maxLength": 64},
+                       "minItems": 1, "maxItems": 32, "uniqueItems": True},
+        }
 
         def schema(properties, required=()):
             return {"type": "object", "properties": properties,
@@ -602,9 +639,11 @@ class GitHubService:
             ("github.issue_list", self.issue_list,
              "List GitHub issues (and PRs, marked is_pull_request) for a configured "
              "repository alias. Args: repo, optional state open/closed/all, limit 1-50, "
-             "page 1-100. Returns bounded summaries and next page number from Link.",
-             schema({"repo": repo_arg, "state": state_all, "limit": limit, "page": page},
-                    ("repo",))),
+             "page 1-100, compact=true (only number,state,labels,title,updated_at) or "
+             "fields=[...] (any subset of the summary keys). Returns bounded summaries "
+             "and next page number from Link.",
+             schema({"repo": repo_arg, "state": state_all, "limit": limit, "page": page,
+                     **view}, ("repo",))),
             ("github.issue_get", self.issue_get,
              "Read one issue or PR issue view, including a bounded body (12000 chars), "
              "labels, state, state_reason and assignees.",
@@ -616,9 +655,10 @@ class GitHubService:
                     ("repo", "number"))),
             ("github.pr_list", self.pr_list,
              "List pull requests for a configured repository alias. Args: repo, optional "
-             "state open/closed/all, limit 1-50, page 1-100.",
-             schema({"repo": repo_arg, "state": state_all, "limit": limit, "page": page},
-                    ("repo",))),
+             "state open/closed/all, limit 1-50, page 1-100, compact=true (only "
+             "number,state,draft,title,head_ref,base_ref,updated_at) or fields=[...].",
+             schema({"repo": repo_arg, "state": state_all, "limit": limit, "page": page,
+                     **view}, ("repo",))),
             ("github.pr_get", self.pr_get,
              "Read one pull request: branch/head/base, merge state, labels, counts and a "
              "bounded body (12000 chars).",
@@ -630,13 +670,14 @@ class GitHubService:
                     ("repo", "number"))),
             ("github.actions_runs", self.actions_runs,
              "List GitHub Actions workflow runs, optionally filtered by branch, status or "
-             "event. Args: repo, optional branch, status, event, limit 1-50, page 1-100. "
-             "Use to find a failed build/run for a branch or PR.",
+             "event. Args: repo, optional branch, status, event, limit 1-50, page 1-100, "
+             "compact=true (only id,name,status,conclusion,head_branch,head_sha,updated_at) "
+             "or fields=[...]. Use to find a failed build/run for a branch or PR.",
              schema({"repo": repo_arg, "branch": {"type": "string", "minLength": 1,
                                                    "maxLength": 250},
                      "status": {"type": "string", "minLength": 1, "maxLength": 50},
                      "event": {"type": "string", "minLength": 1, "maxLength": 50},
-                     "limit": limit, "page": page}, ("repo",))),
+                     "limit": limit, "page": page, **view}, ("repo",))),
             ("github.actions_run_get", self.actions_run_get,
              "Read one workflow run summary (status, conclusion, head branch/SHA, attempt, "
              "URL). Args: repo, run_id.",

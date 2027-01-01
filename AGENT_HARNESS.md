@@ -55,7 +55,8 @@ implicitly grants the permissions the configuration needs:
 
 - `workspace.read` when at least one workspace is configured (always);
 - `workspace.write` when any workspace has non-empty `write` patterns;
-- `process.exec` when any workspace has `commands` or `shell` configured.
+- `process.exec` when any workspace has `commands`, `shell`, workspace
+  `checks` or `tasks.checks` configured.
 
 Programmatic `ModuleManager` use has no implicit grant: pass those permissions
 in `ModuleManager(registry, permissions=[...])` or `manager.grant([...])`. If a
@@ -114,6 +115,10 @@ Example `agent-harness.json`:
       "exclude": ["src/generated/*", "*.lock"],
       "commands": ["python", "git", "C:\\Tools\\pytest.exe"],
       "shell": ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command"],
+      "checks": {
+        "tests": {"argv": ["python", "-m", "pytest", "-q"], "timeout": 300},
+        "git_status_main": {"argv": ["git", "status", "--short", "--branch"]}
+      },
       "timeout": 120,
       "max_output": 65536
     },
@@ -140,6 +145,7 @@ Rules and defaults:
 | `commands` | Allowed `argv[0]` values for `agent.exec`, default `[]`. Plain names such as `python` match only that command name (resolved through the inherited `PATH`). Entries containing a path separator must be absolute and match the requested absolute `argv[0]` exactly; `agent.info` returns configured tokens verbatim for the model to use. At most 64. |
 | `shell` | Optional shell prefix arguments for `agent.exec` `command` strings, e.g. `["bash", "-lc"]` or `["powershell.exe", "-NoProfile", "-Command"]`. Omitted means shell-form requests return `shell_not_allowed`. |
 | `timeout` | Maximum/default job timeout in seconds, 1–600, default `60`. Requests may pass a smaller `timeout`, never larger. |
+| `checks` | Up to 8 named command presets for `agent.check`: `argv` (required, model never supplies a command), `timeout` 1–1800 s (default: workspace `timeout`), optional `env` (max 32 names). Names appear in `agent.info`; running one uses `process.exec`. Useful for short diagnostics such as `audit_metrics` or `git_status_main`. |
 | `max_output` | Per-job captured output cap in bytes, 1024–1,000,000, default `65536`. Extra output is drained and discarded, flagged with `output_truncated`. |
 | `max_jobs` | Top-level only: retained job entries for this process, 1–500, default `100`. Active jobs are never pruned; finished jobs are pruned oldest-first. If the limit is full of active jobs, new execs return `job_limit_reached`. |
 
@@ -147,7 +153,11 @@ Unknown fields, wrong types, control characters, empty/`..`/absolute patterns
 and missing roots fail configuration with `invalid_config`; module reports
 never include configuration contents. Patterns use forward slashes and are
 matched against workspace-relative POSIX paths. On Windows matching is
-case-insensitive.
+case-insensitive. `agent.list` and `agent.search` additionally skip build/tool
+caches by default (`__pycache__`, `*.pyc`/`*.pyo`, `.pytest_cache`, `.mypy_cache`,
+`.ruff_cache`, `.tox`, `.nox`, `.venv`, `venv`, `node_modules`, `dist`, `build`,
+`.next`, `.nuxt`, `.cache`) even with a broad `read: ["*"]`; an explicit
+`agent.read` of a named file is unaffected.
 
 ### Isolated tasks (`tasks`)
 
@@ -242,6 +252,38 @@ are configured, name the alias instead: `--worktree project=feature/login`
 - A different worktree is a different journal channel, so use a fresh mailbox
   when you move a gateway.
 
+### One-command new session
+
+`python -m primus_gateway.new_session --repo PATH --oauth-client FILE` (or
+`primus-gateway-new-session`) fetches `origin`, creates a fresh worktree from
+`origin/main`, creates a new Sheets mailbox, generates a practical
+`agent-harness.json` workspace (unless `--agent-harness`/`--no-agent` is
+given), writes `session.json` and starts the gateway with the optimized flags.
+Use `--dry-run` to inspect the command, `--resume DIR` to restart a saved
+session and see [docs/SESSION.md](docs/SESSION.md) for every option.
+
+### Startup `repo-map.md` (session folder overview)
+
+At startup the gateway writes one small Markdown overview to
+`repo-map.md` next to `--database` by default (the desktop profile runtime
+folder), or to `--repo-map PATH` (if `PATH` is an existing directory, the file
+is `PATH/repo-map.md`). `--no-repo-map` disables it. The map contains:
+
+- a bounded, name-sorted file tree with file sizes for every configured
+  checkout/workspace (at most 5,000 files / 300,000 characters), skipping
+  `__pycache__`, `node_modules`, `dist`, `build`, `.venv`, other tool caches and
+  blocked secret names;
+- the current branch, HEAD, locally known `origin/main`, `ahead`/`behind`
+  counts, a `STALE` marker when behind, and whether tracked files are dirty;
+- open pull requests (up to 20 per configured GitHub repository, compact
+  fields) or an availability note when GitHub is not configured/authorized.
+
+A chat that can read the session folder directly (for example a synced Drive
+folder pointed to by `--repo-map`) gets the whole overview in one light read.
+The map is informational and never fetches: run `git fetch origin` in your
+session starter before creating/selecting the worktree so both the map and
+`agent.info.git` compare against a fresh `origin/main`.
+
 ### Path policy and always-blocked files
 
 Every request path must be strict relative (no absolute paths, drive letters,
@@ -313,14 +355,15 @@ paths, tracebacks or secrets.
 
 | Operation | Mode | Purpose / important arguments |
 | --- | --- | --- |
-| `agent.info` | read-only | List workspace aliases, descriptions, `read`/`write`/`exec`/`shell` capability flags, allowed `argv[0]` command tokens (plain names or configured absolute executable paths; pass them verbatim), timeout and output cap, plus `max_jobs` and `job_storage: "memory_only"`. Never returns workspace roots or read/write/exclude patterns. |
-| `agent.list` | read-only | List entries under a workspace path. Args: `workspace`, optional `task` (read that task's worktree; also in `agent.read` and `agent.search`), `path` (`""` root), `recursive` (default false), `offset` (0–100000), `limit` (1–200, default 200). Returns `entries` (`path`, `type: file/dir`, `size` for files), `next`, `truncated`. Skips blocked/excluded entries, symlinks and unreadable paths; caps scanning at 10,000 entries. |
-| `agent.read` | read-only | Read UTF-8 text in pages. Args: `workspace`, `path`, optional `offset` (chars, 0–2,000,000), `limit` (1–16000, default 8000). Returns `size`, full-file `sha256`, `text`, `next` char offset and `truncated`. Rejects files over 2,000,000 bytes, NUL/binary/non-UTF-8 files (`not_text`). |
+| `agent.info` | read-only | List workspace aliases, descriptions, `read`/`write`/`exec`/`shell` capability flags, allowed `argv[0]` command tokens (plain names or configured absolute executable paths; pass them verbatim), timeout and output cap, configured `checks` names and local Git status (`branch`, `head`, `origin_main`, `ahead`, `behind`, `stale`, `dirty`), plus `max_jobs` and `job_storage: "memory_only"`. Never returns workspace roots or read/write/exclude patterns. |
+| `agent.list` | read-only | List entries under a workspace path. Args: `workspace`, optional `task` (read that task's worktree; also in `agent.read` and `agent.search`), `path` (`""` root), `recursive` (default false), `offset` (0–100000), `limit` (1–200, default 200), `glob` (fnmatch pattern; without `/` it also matches the basename) and `names_only` (return path strings instead of objects). Returns `entries` (`path`, `type: file/dir`, `size` for files), `next`, `truncated`. Skips blocked/excluded entries, build/tool caches, symlinks and unreadable paths; caps scanning at 10,000 entries. |
+| `agent.read` | read-only | Read UTF-8 text in pages. Args: `workspace`, `path`, optional `offset` (chars, 0–2,000,000), `limit` (1–16000, default 8000) or `start_line`/`end_line` (1-based, inclusive; cannot be combined with a non-zero `offset`). Returns `size`, full-file `sha256`, `text`, `offset`, `next` char offset and `truncated`; line mode also returns `start_line`, `end_line` and `total_lines`. Rejects files over 2,000,000 bytes, NUL/binary/non-UTF-8 files (`not_text`). |
 | `agent.search` | read-only | Case-insensitive substring search, or `case_sensitive: true`. Args: `workspace`, `query` (1–200 chars after trim), optional `path` file/dir, `case_sensitive`, `offset` (0–10000), `limit` (1–50, default 25). Scans at most 500 files, 20 MB and 250 kB per file; returns `{path,line,text}` matches (line 1-based, excerpt ≤200 chars), `next`, `truncated`, `scanned_files`, `skipped_files`. |
 | `agent.write` | writes-local | Create/overwrite a UTF-8 text file. Args: `workspace`, `path`, `content` (≤200,000 schema chars; a whole request is limited to 48,000 bytes), optional `overwrite` (default false), `expected_sha256`. New file creates parents and needs no flag. Existing file requires `overwrite: true` or matching `expected_sha256`; missing `expected_sha256` on a new path is `file_not_found`. Returns `bytes`, `sha256`, `created`. Atomic replace in the target directory. |
 | `agent.edit` | writes-local | Exact text replacement. Args: `workspace`, `path`, `old_text` (non-empty), `new_text`, optional `replace_all` (default false), `expected_sha256`. Requires exactly one match unless `replace_all`; otherwise `edit_no_match` / `edit_not_unique`. Files up to 1,000,000 bytes; returns `replacements`, `bytes`, `sha256`, `changed`. |
-| `agent.exec` | writes-local / process | Start a command job. Args: `workspace`, exactly one of `argv` (array) or `command` (string), optional `cwd`, `timeout` (≤ workspace timeout), `wait` (0–20 s, default 5). Waits up to `wait`, returns `job_id`, `status` (`running`/`exited`/`timeout`/`cancelled`), `exit_code`, first output page (`output`, `offset`, `next`, `output_truncated`, `output_bytes`) and effective `timeout`. |
-| `agent.job_status` | read-only | Read a job's status and output page. Args: `job_id` (`j` + 32 lowercase hex), optional `offset` (char offset, 0–10,000,000), `limit` (1–16000, default 8000). Returns job metadata plus `output`, `offset`, `next`. For a running job `next` is always an integer to poll from (even at current output end); for a finished job `next` is `null` when all stored output was returned. |
+| `agent.exec` | writes-local / process | Start a command job. Args: `workspace`, exactly one of `argv` (array) or `command` (string), optional `cwd`, `timeout` (≤ workspace timeout), `wait` (0–20 s, default 5). Waits up to `wait`, returns `job_id`, `status` (`running`/`exited`/`timeout`/`cancelled`), `exit_code`, first output page (up to 32,000 characters: `output`, `offset`, `next`, `output_truncated`, `output_bytes`) and effective `timeout`. |
+| `agent.check` | writes-local / process | Only when a workspace configures `checks`. Run configured named presets in order in the workspace root. Args: `workspace`, optional `checks` (names; default all), `wait` (0–20 s, default 10). The model cannot supply a command. Returns `state` (`passed`/`failed`/`running`) and per-check `name`, `status`, `exit_code`, `job_id`, `output` (tail up to 8,000 chars) and `output_truncated`; poll running jobs with `agent.job_status`. |
+| `agent.job_status` | read-only | Read a job's status and output page. Args: `job_id` (`j` + 32 lowercase hex), optional `offset` (char offset, 0–10,000,000), `limit` (1–64000, default 16000). Returns job metadata plus `output`, `offset`, `next`. For a running job `next` is always an integer to poll from (even at current output end); for a finished job `next` is `null` when all stored output was returned. |
 | `agent.jobs` | read-only | List retained in-memory jobs for this process, newest first. Args: optional `workspace` filter, `limit` (1–50, default 20). Returns metadata (no output) and `total` matching jobs. |
 | `agent.apply` | writes-local / process | Only with `tasks`. Apply one multi-file change to a task, commit it and start checks. Args: `workspace`, `task` (`[a-z][a-z0-9-]*`, max 40), `changes` (0-40), optional `checks` (names; default all, `[]` none), `message`, `wait` (0-20 s, default 10). A change has `path` and exactly one of `edits` (`old_text`/`new_text`/`replace_all`, applied in order), `content` (existing files also need `overwrite` or `expected_sha256`) or `delete: true`; optional `expected_sha256`. All or nothing: `applied: false` lists every entry in `problems`, with the closest current text in `nearest`. Otherwise returns `files`, `diff` of this change (first 4000 chars), `checks` and `uncommitted`. |
 | `agent.task_status` | read-only | Only with `tasks`. Args: `workspace`, `task`, `offset`, `limit` (max 16000), `wait` (0-20 s, default 0). Returns the whole diff against the base in pages, changed files, and `checks`: `state` (`not_run`/`running`/`passed`/`failed`/`cancelled`), `stale` and per-check `status`, `exit_code` and end of `output`. |

@@ -5,7 +5,7 @@ journaled, policy-filtered tools as the REST API.  Resources, prompts and
 sampling are not offered.  Tool names are exposed with ``_`` instead of ``.``
 because several clients accept only ``[A-Za-z0-9_-]``.
 """
-from .core import PAGE_TOOL, encode
+from .core import PAGE_TOOL, encode, wire_encode
 
 PAGE_SCHEMA = {"type": "object", "properties": {
     "request_id": {"type": "string", "maxLength": 128}, "part": {"type": "integer", "minimum": 1}},
@@ -77,11 +77,11 @@ def handle(rest, meta, request_id, message):
             raw = (encode({"op": "response.page", "args": arguments}) if name == PAGE_TOOL else
                    encode({"op": "tools.call", "args": {"tool": name, "arguments": arguments}}))
             _, result = rest._delegate(meta, request_id, raw)
-            text, error = encode(result), False
+            text, error = wire_encode(result), False
         except ApiError as exc:
             if exc.status in (401, 403):
                 raise
-            text, error = encode({"error": exc.code}), True
+            text, error = wire_encode({"error": exc.code}), True
         body = {"content": [{"type": "text", "text": text}], "isError": error}
         if not error and isinstance(result, dict):
             body["structuredContent"] = result

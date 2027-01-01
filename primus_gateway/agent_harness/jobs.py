@@ -21,9 +21,9 @@ from ..core import ToolError
 MAX_JOBS = 500
 DEFAULT_MAX_JOBS = 100
 MAX_WAIT_SECONDS = 20
-EXEC_OUTPUT_LIMIT = 8000
-JOB_OUTPUT_DEFAULT = 8000
-JOB_OUTPUT_MAX = 16000
+EXEC_OUTPUT_LIMIT = 32000  # first page returned by agent.exec (4x the old 8 kB)
+JOB_OUTPUT_DEFAULT = 16000
+JOB_OUTPUT_MAX = 64000
 JOB_ID = r"j[0-9a-f]{32}"
 
 _ENV_DENY_TOKENS = frozenset({

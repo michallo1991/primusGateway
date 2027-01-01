@@ -163,8 +163,10 @@ def command_args(profile, folder, *, creating=False):
         args += ["--tool-policy=" + json.dumps(p["tool_policy"], ensure_ascii=True, sort_keys=True, separators=(",", ":"))]
         if "ask" in p["tool_policy"].values():
             args.append("--local-approval")
-    if p["compact"]:
-        args.append("--compact-sheets")
+    if p["transport"] == "sheets":
+        # Compact Unicode cells are the CLI default; the profile flag opts in
+        # or out explicitly so saved profiles keep their original behavior.
+        args.append("--compact-sheets" if p["compact"] else "--ascii-sheets")
     if p["idle_fast"]:
         args.append("--idle-fast-sheets")
     return args
