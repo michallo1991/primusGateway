@@ -40,6 +40,6 @@ Zakładając, że `GIT` to token z `agent.info`, a `wait` 0–20 (dla szybkich k
 ```
 
 - `argv` to lista stringów; każdy argument (w tym wiadomość commita) jest osobnym elementem. Nie używaj potoków `|`, przekierowań ani `&&` — nie ma shella.
-- Jeżeli output jest długi, `agent.exec` zwróci `status: "running"` i `job_id`; odpytuj `agent.job_status` z `offset`/`next` (limit do 16 000).
+- `agent.exec` zwraca pierwszą stronę outputu do 32 000 znaków; jeżeli output jest dłuższy lub proces nadal działa, użyj `agent.job_status` z `offset`/`next` (limit do 64 000, domyślnie 16 000).
 - Push może wymagać skonfigurowanych poświadczeń Git na komputerze operatora; jeśli się nie uda, zgłoś błąd i nie próbuj obejść.
 - Dla nowego zadania w osobnym worktree możesz użyć istniejącego aliasu workspace'u; nie twórz własnych ścieżek poza workspace'em.

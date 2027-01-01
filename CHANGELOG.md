@@ -15,8 +15,8 @@ semantic versioning intent while remaining an alpha.
   reading, searching, writing and exact editing plus bounded in-memory command
   jobs (`agent.exec`, `agent.jobs`, `agent.job_status`, `agent.job_cancel`),
   with explicit permissions, path/command allowlists, secret filename blocks
-  and bounded output. Includes `AGENT_HARNESS.md` and `GEM_AGENT.md` workflow
-  instructions for Gemini mailbox chats.
+  and bounded output. Includes `AGENT_HARNESS.md` and the `skills/primus-dev/`
+  workflow instructions for Gemini mailbox chats.
 - `--worktree [ALIAS=]BRANCH_OR_FOLDER`: each gateway can serve its own
   existing Git worktree from a shared configuration (`--repo`, `git` and
   `agent_harness`). The desktop panel stores a worktree per profile.
@@ -35,7 +35,7 @@ semantic versioning intent while remaining an alpha.
   by default; write tools require per-repository `write: true` and a configured
   OS-keyring credential reference. Bounded stdlib HTTP client, trusted-only log
   redirects, stable error codes, REST status mapping, fake-API tests,
-  `GITHUB_MODULE.md` and `GEM_GITHUB.md`.
+  `GITHUB_MODULE.md` and the `skills/primus-dev/GITHUB.md` attachment.
 - `primus-gateway-github-auth` / `primus_gateway.github.credentials` helper for
   storing GitHub API tokens in the OS credential backend.
 - `primus-gateway-new-session` / `python -m primus_gateway.new_session`: creates
@@ -63,9 +63,10 @@ semantic versioning intent while remaining an alpha.
   workspace `checks` presets run via `agent.check`; `agent.exec` returns up to
   32,000 output characters and `agent.job_status` up to 64,000; `agent.info`
   reports local Git freshness. GitHub list tools accept `compact`/`fields`.
-- Gemini instructions (`GEM*.md`) document `tools.batch`, `response.page`,
-  the `agent.*` arguments, completion waits and pre-rotation Sheets behavior,
-  to save mailbox rounds.
+- Gemini instructions live only in the `skills/primus-dev/` skill (the old
+  root `GEM*.md` files were removed); they document `tools.batch`,
+  `response.page`, Drive spill pointers, the `agent.*` arguments, completion
+  waits and pre-rotation Sheets behavior to save mailbox rounds.
 - Agent harness and mailbox round-trip optimizations: larger `agent.*` default
   and maximum page limits (up to 16,000 characters), `tools.batch` up to 16
   calls, event-based job/check waits, cached Git environment, and up to eight

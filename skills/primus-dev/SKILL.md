@@ -36,9 +36,10 @@ Każda runda skrzynki jest wolna — łącz niezależną pracę w jednym żądan
 - Używaj `tools.batch` (do **16** wywołań w jednym żądaniu). Niezależne wywołania read-only mogą wykonać się równolegle, a identyczne wywołania read-only z tymi samymi argumentami są deduplikowane. Wyniki zachowują kolejność wejściową; sprawdzaj każdy wpis `result`/`error`. Nie łącz wywołań zależnych od siebie ani zapisów.
 - Czytaj wiele plików lub uruchamiaj wiele wyszukiwań w jednym `tools.batch` zamiast po jednym na rundę.
 - Proś o największy przydatny `limit`: `agent.read` do 16 000 znaków, `agent.list` do 200 pozycji, `agent.search` do 50 trafień. Kontynuuj `next` tylko gdy potrzebujesz więcej.
-- Dla `agent.exec`, `agent.apply` i `agent.task_status` ustawiaj `wait: 20`, gdy chcesz doczekać się wyniku w tej samej rundzie (zwróci wcześniej, gdy operacja się skończy). Mniejszy `wait` używaj tylko, gdy chcesz pracować równolegle nad czymś innym.
-- Wynik bramki większy niż próg stronnicowania (Sheets: domyślnie 100 000 znaków, Docs/inne: 32 000) wraca jako `paged`; dokończ strony przez `response.page` zgodnie z opisem skrzynki.
-- W Sheets możesz dopisać kilka wierszy Requests w jednym zapisie; worker odpowiada na wiele żądań w jednym cyklu.
+- Jeśli czat ma dostęp do folderu sesji bramki, najpierw odczytaj `repo-map.md`: drzewo plików z rozmiarami, status gałęzi wobec `origin/main` i otwarte PR-y. To oszczędza rundę skrzynki; aktualność potwierdź przez `agent.info.git`.
+- Dla `agent.exec`, `agent.apply`, `agent.check` i `agent.task_status` ustawiaj `wait: 20`, gdy chcesz doczekać się wyniku w tej samej rundzie (zwróci wcześniej, gdy operacja się skończy). Mniejszy `wait` używaj tylko, gdy chcesz pracować równolegle nad czymś innym. Preferuj gotowe `agent.check` z `agent.info.checks` zamiast sklejać `python -c`.
+- Wynik bramki większy niż próg stronnicowania (Sheets: domyślnie 100 000 bajtów, Docs/inne: 32 000) wraca jako `paged`; dokończ strony przez `response.page` zgodnie z opisem skrzynki. Jeśli zamiast tego dostaniesz `{"result":{"spilled":{...}}}`, raz odczytaj wskazany plik Drive z pełną odpowiedzią JSON zamiast żądać `response.page`.
+- W Sheets możesz dopisać kilka wierszy Requests w jednym zapisie; worker odpowiada na wiele żądań w jednym cyklu i zwija odpowiedzi w jeden append.
 
 ## Standardowy przebieg pracy
 

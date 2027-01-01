@@ -176,8 +176,9 @@ python -m primus_gateway --create-sheets "Primus Gateway" `
   --oauth-client C:\Private\oauth-client.json --repo C:\Projects\Example --allow README.md
 ```
 
-Then use [GEM.md](GEM.md) for Docs or [GEM_SHEETS.md](GEM_SHEETS.md) for
-Sheets in a client that can read and append the private mailbox. Full setup,
+Then use the [primus-dev Gemini skill](skills/primus-dev/SKILL.md) in a client
+that can read and append the private mailbox; its attachments cover the Docs
+and Sheets mailbox formats, `agent.*`, `git.*` and `github.*`. Full setup,
 polling modes, quarantine, archiving and readback are in
 **[docs/TRANSPORTS.md](docs/TRANSPORTS.md)**.
 
@@ -269,8 +270,8 @@ pull requests) next to `--database` or to `--repo-map PATH`, so a chat with
 access to the session folder gets an instant overview; `--no-repo-map`
 disables it.
 
-Use [GEM.md](GEM.md) or [GEM_SHEETS.md](GEM_SHEETS.md) for the mailbox format
-and [GEM_AGENT.md](GEM_AGENT.md) for agent workflow instructions. See
+Use the [primus-dev Gemini skill](skills/primus-dev/SKILL.md) for mailbox,
+agent and Git/GitHub workflow instructions. See
 [AGENT_HARNESS.md](AGENT_HARNESS.md) for configuration, operations, limits,
 permissions, security and REST/MCP/stdin examples.
 
@@ -293,7 +294,8 @@ python -m primus_gateway `
   --document DOCUMENT_ID --oauth-client C:\Private\oauth-client.json
 ```
 
-See [GITHUB_MODULE.md](GITHUB_MODULE.md) and [GEM_GITHUB.md](GEM_GITHUB.md).
+See [GITHUB_MODULE.md](GITHUB_MODULE.md) and the
+[primus-dev GitHub attachment](skills/primus-dev/GITHUB.md).
 
 ## Modular architecture and modules
 
@@ -377,12 +379,10 @@ OS-keyring credential. Read the full model and operational checklist in
 - [GIT_MODULE.md](GIT_MODULE.md) — read-only single/multi-repository Git module
 - [AGENT_HARNESS.md](AGENT_HARNESS.md) - local agent harness module (`agent.*`)
 - [GITHUB_MODULE.md](GITHUB_MODULE.md) - GitHub issues, pull requests and Actions module (`github.*`)
-- [GEM_GITHUB.md](GEM_GITHUB.md) - Gemini GitHub/CI workflow instructions
+- [skills/primus-dev/SKILL.md](skills/primus-dev/SKILL.md) — Gemini skill with mailbox, `agent.*`, `git.*` and `github.*` attachments
 - [SILLYTAVERN_LIVE.md](SILLYTAVERN_LIVE.md) - experimental live SillyTavern module
 - [ST_HEADLESS.md](ST_HEADLESS.md) — SillyTavern headless mode
 - [PLUGIN_SDK.md](PLUGIN_SDK.md) — plugin entry point contract and lifecycle
-- [GEM.md](GEM.md) / [GEM_SHEETS.md](GEM_SHEETS.md) — model instructions for Google mailboxes
-- [GEM_AGENT.md](GEM_AGENT.md) — Gemini agent-work instructions for `agent.*` tools
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development, tests and pull requests
 - [docs/RELEASING.md](docs/RELEASING.md) — release checklist and versioning
 - [CHANGELOG.md](CHANGELOG.md) — version history
